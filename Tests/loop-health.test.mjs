@@ -12,6 +12,12 @@ test('a healthy loop is left alone', () => {
   assert.deepEqual(result, { restart: false, report: false, framesMissing: false });
 });
 
+test('a pending timer keeps the next draw scheduled even when frames are throttled', () => {
+  const state = { rafPending: false, timerPending: true, lastFrameAt: 10_000, lastReportAt: null };
+  assert.deepEqual(checkLoop({ ...state, now: 10_003 }), { restart: false, report: false, framesMissing: false });
+  assert.deepEqual(checkLoop({ ...state, now: 15_000 }), { restart: false, report: false, framesMissing: true });
+});
+
 test('a loop that really stopped is restarted and reported once', () => {
   const first = checkLoop({ rafPending: false, lastFrameAt: 0, now: 5_000, lastReportAt: null });
   assert.equal(first.restart, true);

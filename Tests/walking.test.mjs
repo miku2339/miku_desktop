@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import * as THREE from '../Wallpaper/companion/vendor/three.module.js';
@@ -7,9 +9,13 @@ import { Parser } from '../Wallpaper/companion/vendor/libs/mmdparser.module.js';
 import { createWalking, WALK_TURN_ANGLE } from '../Wallpaper/companion/walking.js';
 
 const modelPath = new URL('../Wallpaper/assets/companion-model/tda/miku.pmx', import.meta.url);
+const v4xModelPath = path.join(
+  os.homedir(),
+  'Library/Application Support/MikuDesktop/CharacterModels/tda-v4x/miku.pmx'
+);
 
-function loadLegRig() {
-  const bytes = fs.readFileSync(modelPath);
+function loadLegRig(modelFile = modelPath) {
+  const bytes = fs.readFileSync(modelFile);
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   const parsed = new Parser().parsePmx(buffer, true);
   const model = new THREE.Object3D();
@@ -36,7 +42,7 @@ function loadLegRig() {
     quaternion: bone.quaternion.clone(),
     scale: bone.scale.clone()
   }]));
-  return { model, bones, restPose };
+  return { model, bones, restPose, modelName: parsed.metadata.modelName };
 }
 
 function resetRig(restPose) {
@@ -87,6 +93,131 @@ test('a large root jump discards stale walking foot targets', () => {
   for (const side of ['左', '右']) {
     assert.ok(anklePose(rig, side).position.distanceTo(neutral[side]) < 0.06, `${side} foot ignores the stale target`);
   }
+});
+
+test('slow accumulated drift cannot pull old foot targets beyond leg reach', () => {
+  const rig = loadLegRig();
+  const walking = createWalking(rig);
+  const neutral = Object.fromEntries(['左', '右'].map(side => [side, anklePose(rig, side).position]));
+  let rootX = 0;
+
+  for (let frame = 0; frame <= 20; frame += 1) {
+    resetRig(rig.restPose);
+    rootX = frame * 0.04;
+    rig.model.position.set(rootX, 0, 0);
+    walking.update({ walking: true, rootX, destinationX: 9.744, delta: 1 / 30 });
+    walking.solve();
+  }
+  for (let frame = 0; frame < 180; frame += 1) {
+    resetRig(rig.restPose);
+    rootX += 0.04;
+    rig.model.position.set(rootX, 0, 0);
+    walking.update({ walking: false, rootX, destinationX: 9.744, delta: 1 / 600 });
+    walking.solve();
+  }
+
+  assert.equal(walking.status().active, false);
+  assert.equal(rig.model.position.y, 0);
+  for (const side of ['左', '右']) {
+    const home = neutral[side].clone().add(new THREE.Vector3(rootX, 0, 0));
+    assert.ok(anklePose(rig, side).position.distanceTo(home) < 0.05, `${side} leg follows the relocated root`);
+  }
+});
+
+test('a finished gait forgets its old plan before the next destination', () => {
+  const rig = loadLegRig();
+  const walking = createWalking(rig);
+  const destinationX = 9.744;
+
+  for (let frame = 0; frame <= 120; frame += 1) {
+    resetRig(rig.restPose);
+    const rootX = destinationX * frame / 120;
+    rig.model.position.set(rootX, 0, 0);
+    walking.update({ walking: true, rootX, destinationX, delta: 1 / 30 });
+    walking.solve();
+  }
+  for (let frame = 0; frame < 60; frame += 1) {
+    resetRig(rig.restPose);
+    rig.model.position.set(destinationX, 0, 0);
+    walking.update({ walking: false, rootX: destinationX, destinationX, delta: 1 / 30 });
+    walking.solve();
+  }
+
+  assert.equal(walking.status().active, false);
+  assert.equal(walking.status().stepCount, 0);
+  const next = walking.update({ walking: true, rootX: destinationX, destinationX: 15, delta: 1 / 30 });
+  assert.equal(walking.status().recovering, false);
+  assert.equal(next.direction, 1);
+});
+
+test('continuous hand leading turns fully even when the pointer starts nearby', () => {
+  const rig = loadLegRig();
+  const walking = createWalking(rig);
+  let pose;
+  for (let frame = 0; frame <= 20; frame += 1) {
+    resetRig(rig.restPose);
+    const rootX = frame * 0.03;
+    rig.model.position.set(rootX, 0, 0);
+    pose = walking.update({
+      walking: true,
+      continuous: true,
+      rootX,
+      destinationX: rootX + 0.1,
+      delta: 1 / 30
+    });
+    rig.model.rotation.y = pose.direction * WALK_TURN_ANGLE * pose.turn;
+    walking.solve();
+  }
+  assert.ok(pose.turn > 0.9, `continuous turn stayed at ${pose.turn}`);
+});
+
+test('installed V4X keeps its source and deform leg chains aligned while hand-led', {
+  skip: !fs.existsSync(v4xModelPath)
+}, () => {
+  const rig = loadLegRig(v4xModelPath);
+  const walking = createWalking(rig);
+  assert.match(rig.modelName, /V4X/i);
+  let rootX = 0;
+  let maxTargetError = 0;
+  let minKneeForward = Infinity;
+
+  for (let frame = 0; frame <= 180; frame += 1) {
+    const direction = frame < 90 ? 1 : -1;
+    rootX += direction * 0.08;
+    resetRig(rig.restPose);
+    rig.model.position.set(rootX, 0, 0);
+    const pose = walking.update({
+      walking: true,
+      continuous: true,
+      rootX,
+      destinationX: rootX + direction * 0.2,
+      delta: 1 / 30
+    });
+    rig.model.rotation.y = pose.direction * WALK_TURN_ANGLE * pose.turn;
+    walking.solve();
+
+    const forward = new THREE.Vector3(0, 0, 1)
+      .applyQuaternion(rig.model.getWorldQuaternion(new THREE.Quaternion()));
+    for (const side of ['左', '右']) {
+      const hip = rig.bones.get(`${side}足`).getWorldPosition(new THREE.Vector3());
+      const knee = rig.bones.get(`${side}ひざ`).getWorldPosition(new THREE.Vector3());
+      const sourceAnkle = rig.bones.get(`${side}足首`).getWorldPosition(new THREE.Vector3());
+      const renderedAnkle = anklePose(rig, side).position;
+      assert.ok(sourceAnkle.distanceTo(renderedAnkle) < 1e-5, `${side} D-bone chain diverged`);
+      maxTargetError = Math.max(
+        maxTargetError,
+        renderedAnkle.distanceTo(new THREE.Vector3().fromArray(walking.status().feet[side].targetWorld))
+      );
+      const axis = sourceAnkle.clone().sub(hip).normalize();
+      const kneeOffset = knee.clone().sub(hip);
+      kneeOffset.addScaledVector(axis, -kneeOffset.dot(axis));
+      const projectedForward = forward.clone().addScaledVector(axis, -forward.dot(axis));
+      minKneeForward = Math.min(minKneeForward, kneeOffset.dot(projectedForward));
+    }
+  }
+
+  assert.ok(maxTargetError < 0.3, `V4X ankle missed its target by ${maxTargetError}`);
+  assert.ok(minKneeForward >= -1e-5, `V4X knee bent backwards by ${minKneeForward}`);
 });
 
 for (const direction of [1, -1]) {
@@ -336,6 +467,129 @@ test('stopping steps both feet home before IK weight fades', () => {
     previousFeet = feet;
   }
   assert.ok(fadingFrames > 3);
+});
+
+test('hand leading keeps stepping as the pointer moves and settles both feet after release', () => {
+  const sides = ['左', '右'];
+  for (const direction of [1, -1]) {
+    const rig = loadLegRig();
+    const walking = createWalking(rig);
+    const neutral = sides.map(side => anklePose(rig, side).position);
+    const advance = (rootX, destinationX, leading) => {
+      resetRig(rig.restPose);
+      rig.model.position.set(rootX, 0, 0);
+      const pose = walking.update({
+        walking: leading, continuous: leading, rootX, destinationX, delta: 1 / 30
+      });
+      rig.model.rotation.y = pose.direction * WALK_TURN_ANGLE * pose.turn;
+      walking.solve();
+      return sides.map(side => anklePose(rig, side).position);
+    };
+    const steps = [0, 0];
+    let rootX = 0;
+    for (let frame = 0; frame <= 60; frame += 1) {
+      rootX = direction * frame * 0.14;
+      const destinationX = rootX + direction * (2 + Math.sin(frame * 0.2) * 0.4);
+      const feet = advance(rootX, destinationX, true);
+      feet.forEach((foot, index) => {
+        assert.ok(Math.abs(foot.x - rootX) < 3.5, `${sides[index]} foot trailed behind on frame ${frame}`);
+        if (foot.y > neutral[index].y + 0.18) steps[index] += 1;
+      });
+    }
+    assert.ok(steps.every(count => count > 5), 'both feet lift during hand leading');
+
+    const releasedAt = rootX;
+    let settledFeet;
+    for (let frame = 0; frame < 60; frame += 1) {
+      rootX = releasedAt + direction * 0.3 * Math.min(frame / 8, 1);
+      settledFeet = advance(rootX, releasedAt, false);
+    }
+    assert.equal(walking.status().active, false);
+    settledFeet.forEach((foot, index) => {
+      const home = neutral[index].clone().add(new THREE.Vector3(rootX, 0, 0));
+      assert.ok(foot.distanceTo(home) < 0.05, `${sides[index]} foot did not return to standing`);
+    });
+  }
+});
+
+test('quickly reversing the hand lead keeps the feet within reach', () => {
+  const rig = loadLegRig();
+  const walking = createWalking(rig);
+  let rootX = 0;
+  let maxOffset = 0;
+  let deepestDip = 0;
+  const advance = (direction, reversing = false) => {
+    resetRig(rig.restPose);
+    rig.model.position.set(rootX, 0, 0);
+    const pose = walking.update({
+      walking: true, continuous: true, rootX, destinationX: rootX + direction * 2, delta: 1 / 30
+    });
+    rig.model.rotation.y = pose.direction * WALK_TURN_ANGLE * pose.turn;
+    walking.solve();
+    if (!reversing) return;
+    for (const side of ['左', '右']) {
+      maxOffset = Math.max(maxOffset, Math.abs(rootX - anklePose(rig, side).position.x));
+    }
+    deepestDip = Math.min(deepestDip, rig.model.position.y);
+  };
+
+  for (let frame = 0; frame <= 60; frame += 1) {
+    rootX = frame * 0.14;
+    advance(1);
+  }
+  for (let frame = 0; frame <= 60; frame += 1) {
+    // The pointer changes direction immediately; her body takes a few frames to catch up.
+    rootX += 0.14 * Math.cos(Math.PI * Math.min(frame / 4, 1));
+    advance(-1, true);
+  }
+  assert.ok(maxOffset < 2.5, `foot lag after reversing: ${maxOffset}, deepest dip: ${deepestDip}`);
+  assert.ok(deepestDip > -0.6, `hip dip after reversing: ${deepestDip}`);
+});
+
+test('releasing after a hand-lead reversal does not plant both feet in the same spot', () => {
+  const rig = loadLegRig();
+  const walking = createWalking(rig);
+  const delta = 1 / 30;
+  const reversal = 25;
+  const release = 30;
+  const frequency = 2 * Math.PI * 3.4;
+  const damping = 1 + 2 * delta * 0.9 * frequency;
+  const stiffness = delta * frequency ** 2;
+  const divisor = damping + delta * stiffness;
+  const smoothstep = value => value ** 2 * (3 - 2 * value);
+  let rootX = 0;
+  let velocity = 0;
+  let minPlantedGap = Infinity;
+
+  for (let frame = 0; frame <= 85; frame += 1) {
+    const targetX = 9.744 * smoothstep(Math.min(frame, reversal) / 85)
+      - 12 * smoothstep(Math.max(0, Math.min(frame, release) - reversal) / 80);
+    // The pointer can reverse before the character's anchor spring catches up.
+    const nextX = (damping * rootX + delta * velocity + delta * stiffness * targetX) / divisor;
+    velocity = (velocity + stiffness * (targetX - rootX)) / divisor;
+    rootX = nextX;
+
+    resetRig(rig.restPose);
+    rig.model.position.set(rootX, 0, 0);
+    const leading = frame < release;
+    const pose = walking.update({
+      walking: leading, continuous: leading, rootX, destinationX: frame < reversal ? 16 : -12, delta
+    });
+    rig.model.rotation.y = pose.direction * WALK_TURN_ANGLE * pose.turn;
+    walking.solve();
+    const { feet } = walking.status();
+    if (!leading && pose.active) {
+      const left = anklePose(rig, '左').position;
+      const right = anklePose(rig, '右').position;
+      if (left.y <= feet.左.groundY + 0.12 && right.y <= feet.右.groundY + 0.12) {
+        minPlantedGap = Math.min(minPlantedGap, Math.hypot(left.x - right.x, left.z - right.z));
+      }
+    }
+  }
+
+  assert.ok(Number.isFinite(minPlantedGap), 'the stop contains a frame with both feet planted');
+  assert.ok(minPlantedGap > 0.35, `both feet planted only ${minPlantedGap} apart`);
+  assert.equal(walking.status().active, false);
 });
 
 test('interrupted swing lands before walking fades out', () => {

@@ -54,13 +54,13 @@ export function createGestures(api) {
     // Beside the eye, palm to the front (the idol "V").
     temple: { shoulder: 0.209, armY: 0.953, armZ: 1.065, elbowY: 0.658, elbowZ: 1.694, twist: -0.352, wristX: -0.196, wristZ: -0.55 }
   };
-  function handToFace(side, weight, spot = 'chin') {
+  function handToFace(side, weight, spot = 'chin', headDip = 0) {
     if (weight <= 0.001) return;
     const s = mirror(side);
     const p = FACE_SPOTS[spot] ?? FACE_SPOTS.chin;
     rotateBone(`${side}肩`, 0, 0, s * p.shoulder * weight);
-    rotateBone(`${side}腕`, 0, -s * p.armY * weight, s * p.armZ * weight);
-    rotateBone(`${side}ひじ`, 0, -s * p.elbowY * weight, s * p.elbowZ * weight);
+    rotateBone(`${side}腕`, 0.08 * headDip * weight, -s * (p.armY - 0.18 * headDip) * weight, s * p.armZ * weight);
+    rotateBone(`${side}ひじ`, 0.06 * headDip * weight, -s * (p.elbowY + 0.20 * headDip) * weight, s * (p.elbowZ + 0.23 * headDip) * weight);
     twistBone(`${side}ひじ`, `${side}手首`, s * p.twist * weight);
     rotateBone(`${side}手首`, s * p.wristX * weight, 0, s * p.wristZ * weight);
   }
@@ -264,8 +264,9 @@ export function createGestures(api) {
     rotateBone('上半身', -0.12 * windUp + 0.25 * burst, 0, 0);
     rotateBone('頭', -0.18 * windUp + 0.3 * burst, 0, 0);
     offsetBone('センター', 0, 0.05 * windUp - 0.08 * burst, 0);
-    // The hand comes up to cover the sneeze just in time, then drops away.
-    handToFace(variant.side ?? '右', easeBetween(progress, 0.3, 0.44) * (1 - easeBetween(progress, 0.6, 0.72)), 'mouth');
+    // Lower the hand with her mouth as her head pitches forward.
+    const cover = easeBetween(progress, 0.3, 0.44) * (1 - easeBetween(progress, 0.6, 0.72));
+    handToFace(variant.side ?? '右', cover, 'mouth', burst);
     setMorph('まばたき', Math.max(0.6 * windUp, burst));
     setMorph('あ', 0.55 * windUp);
     setMorph('困る', 0.6 * windUp);
@@ -432,7 +433,7 @@ export function createGestures(api) {
     const weight = envelope(progress);
     const giggle = Math.abs(Math.sin(elapsed * 11)) * span(progress, 0.1, 0.85, 0.1);
     handToFace(side, weight, 'mouth');
-    curl(side, 0.45 * weight);
+    curl(side, 0.52 * weight);
     rotateBone('上半身', 0.05 * weight + 0.03 * giggle, 0, 0.03 * mirror(side) * weight);
     rotateBone('頭', 0.04 * weight, 0, -0.08 * mirror(side) * weight);
     offsetBone('センター', 0, 0.06 * giggle, 0);
@@ -512,6 +513,32 @@ export function createGestures(api) {
     setMorph('照れ', 0.2 * weight);
   }
 
+  function excited(progress, elapsed, variant = {}) {
+    // Both fists tucked up by her chin, bouncing on her toes: "I'm so happy!"
+    const spot = variant.spot ?? 'chin';
+    const flip = variant.flip ?? 1;
+    const up = span(progress, 0.03, 0.9, 0.13);
+    for (const side of ['左', '右']) {
+      handToFace(side, up * (spot === 'chin' ? 0.9 : 1), spot);
+      curl(side, 1.62 * up, FINGERS, 0.6 * up);
+    }
+    hop(progress, elapsed, 0.22, 0.16, 0.22);
+    hop(progress, elapsed, 0.42, 0.16, 0.22);
+    // Leaning in a little, head tilted, a happy wobble.
+    const wobble = Math.sin(elapsed * 7) * 0.035 * span(progress, 0.2, 0.75, 0.1);
+    rotateBone('上半身', 0.1 * up, 0, 0.04 * flip * up);
+    rotateBone('首', 0.03 * up, 0, 0.05 * flip * up);
+    rotateBone('頭', 0.03 * up, 0.05 * flip * up, (0.14 * flip + wobble) * up);
+    ahoge(0.25 * Math.sin(elapsed * 9) * up);
+    // A wide, open-mouthed smile from the mouth shape alone: the corner-lift morphs pull
+    // the Tda V4X mouth into a wavy line, so they fade out while she beams.
+    for (const name of ['口角上げ', 'にっこり', 'にこり']) scaleMorph(name, 1 - up);
+    setMorph('ワ', 0.55 * up);
+    setMorph('あ', 0.15 * up);
+    setMorph('照れ', 0.5 * up);
+    if (progress > 0.2) say(variant, 1, 'excited');
+  }
+
   function surprised(progress, elapsed, variant = {}) {
     // A little jump back, both hands up near her mouth.
     const jump = span(progress, 0, 0.18, 0.04);
@@ -568,7 +595,7 @@ export function createGestures(api) {
 
   return {
     dance, idolPose, think, tidyHair, yawn, doze, sneeze, cheer, bored, shiver, skyLook,
-    startle, bow, shakeHead, laugh, clap, shy, sad, pout, surprised, micro, MICRO, scaleMorph
+    startle, bow, shakeHead, laugh, clap, shy, sad, pout, surprised, excited, micro, MICRO, scaleMorph
   };
 }
 
@@ -586,6 +613,7 @@ export const GESTURE_PHRASES = {
     sneezeWindUp: ['哈…哈……', '鼻子好癢…'],
     sneeze: ['哈啾！', '哈—啾！'],
     cheer: ['加油！', '今天也要努力喔！', '衝呀！'],
+    excited: ['好開心～！', '嘿嘿，超開心的！', '耶～♪'],
     bored: ['陪我玩嘛～', '好無聊喔…', '在忙嗎？'],
     shiver: ['好、好冷…', '要穿暖一點才行…', '嗚…手好冰。'],
     rainFeel: ['在下雨呢…', '雨滴涼涼的。'],
@@ -604,6 +632,7 @@ export const GESTURE_PHRASES = {
     sneezeWindUp: ['Ha… ha……', 'My nose tickles…'],
     sneeze: ['Achoo!', 'Ha-CHOO!'],
     cheer: ["Let's go!", 'Do your best today!', 'Fight-o!'],
+    excited: ['Yay~!', 'I’m so happy!', 'Ehehe~ ♪'],
     bored: ['Play with me~', "I'm bored…", 'Busy?'],
     shiver: ['S-so cold…', 'Wrap up warm…', 'Brr… my hands are icy.'],
     rainFeel: ["It's raining…", 'The rain feels cool.'],
@@ -622,6 +651,7 @@ export const GESTURE_PHRASES = {
     sneezeWindUp: ['は…は……', '鼻がむずむずする…'],
     sneeze: ['くしゅん！', 'はっくしゅん！'],
     cheer: ['がんばろー！', '今日もファイト！', 'いっくよー！'],
+    excited: ['うれしい～！', 'えへへ、しあわせ！', 'やった～♪'],
     bored: ['あそぼ～', 'ひまだなぁ…', '忙しい？'],
     shiver: ['さ、さむい…', 'あったかくしないと…', 'うぅ…手が冷たい。'],
     rainFeel: ['雨だね…', '雨、ひんやりする。'],
@@ -640,6 +670,7 @@ export const GESTURE_PHRASES = {
     sneezeWindUp: ['에… 에……', '코가 간질간질해…'],
     sneeze: ['에취!', '에—취!'],
     cheer: ['힘내!', '오늘도 열심히 해 보자!', '가자!'],
+    excited: ['신난다~!', '헤헤, 너무 좋아!', '야호~♪'],
     bored: ['나랑 놀자~', '심심해…', '바빠?'],
     shiver: ['추, 추워…', '따뜻하게 입어야겠어…', '으으… 손이 차가워.'],
     rainFeel: ['비가 오네…', '빗방울이 시원해.'],

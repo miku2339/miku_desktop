@@ -45,12 +45,17 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
 
     private var characterRect: CGRect = .zero
     private var pointerTimer: Timer?
+    private var pointerInterval: TimeInterval?
     private var interactiveMode: Bool
     private var selectedScene: String
     private var pageReady = false
     private var backgroundReady = false
     private var screenObserver: NSObjectProtocol?
-    private var wakeObserver: NSObjectProtocol?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var powerObservers: [NSObjectProtocol] = []
+    private var powerSourceMonitor: DesktopPowerSourceMonitor?
+    private var renderPolicy = DesktopRenderPolicy()
+    private var renderBudget = DesktopRenderPolicy.Budget(paused: false, fps: 30, interactionFPS: 30)
     private var memoryObserver: NSObjectProtocol?
     private var sleepObserver: NSObjectProtocol?
     private var eventsObserver: NSObjectProtocol?
@@ -59,8 +64,8 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
 
     // Pixel-accurate mouse pass-through state.
     private var hitTestInFlight = false
+    private var hitTestGeneration = 0
     private var lastHitPoint: CGPoint?
-    private var lastHitResult = false
     private var lastHitTime: TimeInterval = 0
     private var dragActive = false
     private var hoverZone: String?
@@ -113,15 +118,12 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
         panel.orderFrontRegardless()
 
         backgroundWebView.load(URLRequest(url: backgroundURL, cachePolicy: .reloadIgnoringLocalCacheData))
-        webView.load(URLRequest(url: characterURL, cachePolicy: .reloadIgnoringLocalCacheData))
+        reloadCharacterPage()
         characterModelObserver = NotificationCenter.default.addObserver(
             forName: .mikuCharacterModelChanged, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            self.pageReady = false
-            self.webView.load(URLRequest(url: self.characterURL, cachePolicy: .reloadIgnoringLocalCacheData))
+            self?.reloadCharacterPage()
         }
-        startPointerPolling()
         sleepObserver = NotificationCenter.default.addObserver(
             forName: .mikuSleepChanged,
             object: nil,
@@ -156,13 +158,7 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
         ) { [weak self] _ in
             self?.updateScreenFrame()
         }
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.updateScreenFrame()
-        }
+        observeRenderState()
     }
 
     deinit {
@@ -171,7 +167,8 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
         if let characterModelObserver { NotificationCenter.default.removeObserver(characterModelObserver) }
         pointerTimer?.invalidate()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
-        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        powerObservers.forEach { NotificationCenter.default.removeObserver($0) }
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "miku")
     }
 
@@ -180,9 +177,13 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
     func setInteractive(_ enabled: Bool) {
         interactiveMode = enabled
         UserDefaults.standard.set(enabled, forKey: "interactiveMode")
-        if !enabled { panel.ignoresMouseEvents = true }
+        if !enabled { dragActive = false; panel.ignoresMouseEvents = true }
+        refreshPointerPolling()
         guard pageReady else { return }
-        evaluate("window.mikuCompanion?.setInteractive(\(enabled ? "true" : "false"))")
+        evaluate("""
+        window.mikuDesktopInteractive = \(enabled ? "true" : "false");
+        window.mikuCompanion?.setInteractive(window.mikuDesktopInteractive)
+        """)
     }
 
     func setScene(_ scene: String) {
@@ -342,6 +343,7 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
         } else {
             pageReady = true
             configurePage(self.webView, interactive: interactiveMode)
+            refreshPointerPolling()
         }
         // The page module loads asynchronously; give it a moment before sending the environment.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak webView] in
@@ -360,12 +362,16 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
             backgroundReady = false
             backgroundWebView.load(URLRequest(url: backgroundURL, cachePolicy: .reloadIgnoringLocalCacheData))
         } else {
-            pageReady = false
-            dragActive = false
-            characterRect = .zero
-            panel.ignoresMouseEvents = true
-            self.webView.load(URLRequest(url: characterURL, cachePolicy: .reloadIgnoringLocalCacheData))
+            reloadCharacterPage()
         }
+    }
+
+    private func reloadCharacterPage() {
+        pageReady = false
+        dragActive = false
+        characterRect = .zero
+        refreshPointerPolling()
+        webView.load(URLRequest(url: characterURL, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
     // MARK: - Messages from the page
@@ -376,7 +382,7 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
 
         switch type {
         case "bounds":
-            guard let rect = payload["rect"] as? [String: Any],
+            guard pageReady, let rect = payload["rect"] as? [String: Any],
                   let x = number(rect["x"]), let y = number(rect["y"]),
                   let width = number(rect["width"]), let height = number(rect["height"]) else { return }
             characterRect = CGRect(
@@ -385,14 +391,18 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
                 width: max(0, min(1, width)),
                 height: max(0, min(1, height))
             )
+            refreshPointerPolling()
         case "haptic":
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         case "hover-haptic":
             // A lighter tap when the cursor first touches her (felt only with a finger on the trackpad).
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
         case "drag":
+            guard interactiveMode, pageReady, !renderBudget.paused else { return }
+            invalidateHitTest()
             dragActive = (payload["active"] as? Bool) ?? false
-            if dragActive { panel.ignoresMouseEvents = false }
+            updateMousePassthrough()
+            refreshPointerPolling()
         case "sleep":
             // She was woken up by a touch: stay up for a while (the other layer follows).
             guard (payload["asleep"] as? Bool) == false else { return }
@@ -426,21 +436,43 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
 
     // MARK: - Mouse pass-through
 
-    private func startPointerPolling() {
+    private func refreshPointerPolling() {
+        let interval = DesktopRenderPolicy.pointerInterval(
+            interactive: interactiveMode, pageReady: pageReady, paused: renderBudget.paused,
+            nearCharacter: pointNearCharacter() != nil, dragging: dragActive
+        )
+        guard interval != pointerInterval else { return }
         pointerTimer?.invalidate()
-        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            self?.updateMousePassthrough()
+        pointerTimer = nil
+        pointerInterval = interval
+        guard let interval else {
+            clearPointerHit()
+            return
         }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.updateMousePassthrough()
+            self.refreshPointerPolling()
+        }
+        timer.tolerance = interval * 0.1
         RunLoop.main.add(timer, forMode: .common)
         pointerTimer = timer
+    }
+
+    private func pointNearCharacter() -> CGPoint? {
+        let frame = panel.frame
+        let mouse = NSEvent.mouseLocation
+        guard frame.width > 0, frame.height > 0, frame.contains(mouse),
+              characterRect.width > 0, characterRect.height > 0 else { return nil }
+        let point = CGPoint(x: (mouse.x - frame.minX) / frame.width, y: 1 - (mouse.y - frame.minY) / frame.height)
+        return characterRect.insetBy(dx: -0.01, dy: -0.01).contains(point) ? point : nil
     }
 
     /// The bounding box only tells us the mouse is *near* Miku. The page then raycasts
     /// against the model so the transparent space around her stays clickable for the desktop.
     private func updateMousePassthrough() {
-        guard interactiveMode, pageReady, characterRect.width > 0, characterRect.height > 0 else {
-            panel.ignoresMouseEvents = true
-            leaveHover()
+        guard interactiveMode, pageReady, !renderBudget.paused else {
+            clearPointerHit()
             return
         }
         if dragActive {
@@ -448,22 +480,8 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
             panel.ignoresMouseEvents = false
             return
         }
-        let mouse = NSEvent.mouseLocation
-        let frame = panel.frame
-        guard frame.contains(mouse), frame.width > 0, frame.height > 0 else {
-            panel.ignoresMouseEvents = true
-            lastHitPoint = nil
-            leaveHover()
-            return
-        }
-        let point = CGPoint(
-            x: (mouse.x - frame.minX) / frame.width,
-            y: 1 - ((mouse.y - frame.minY) / frame.height)
-        )
-        guard characterRect.insetBy(dx: -0.01, dy: -0.01).contains(point) else {
-            panel.ignoresMouseEvents = true
-            lastHitPoint = nil
-            leaveHover()
+        guard let point = pointNearCharacter() else {
+            clearPointerHit()
             return
         }
 
@@ -471,17 +489,23 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
         let moved = lastHitPoint.map { hypot($0.x - point.x, ($0.y - point.y)) > 0.0008 } ?? true
         guard !hitTestInFlight, moved || now - lastHitTime > 0.25 else { return }
         hitTestInFlight = true
+        let generation = hitTestGeneration
         lastHitPoint = point
         lastHitTime = now
         let script = "window.mikuCompanion?.hitTest(\(point.x), \(point.y)) ?? false"
         webView.evaluateJavaScript(script) { [weak self] result, _ in
-            guard let self else { return }
+            guard let self, generation == hitTestGeneration, interactiveMode, pageReady, !renderBudget.paused else { return }
+            // The pointer can leave the bounding box before WebKit returns its hit result.
+            guard pointNearCharacter() != nil else {
+                clearPointerHit()
+                return
+            }
             hitTestInFlight = false
             // The page answers with the body zone it hit ("head", "hand", "body") or false.
             let zone = result as? String
-            lastHitResult = zone != nil || (result as? Bool) == true
-            panel.ignoresMouseEvents = !lastHitResult
-            if lastHitResult {
+            let hit = zone != nil || (result as? Bool) == true
+            panel.ignoresMouseEvents = !hit
+            if hit {
                 hoverZone = zone ?? "body"
                 (hoverZone == "head" ? NSCursor.openHand : NSCursor.pointingHand).set()
             } else if hoverZone != nil {
@@ -491,12 +515,23 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
         }
     }
 
-    /// The cursor moved off Miku without a final hit test (e.g. it left her bounding box).
-    private func leaveHover() {
-        guard hoverZone != nil else { return }
-        hoverZone = nil
-        NSCursor.arrow.set()
-        if pageReady { evaluate("window.mikuCompanion?.endHover?.()") }
+    private func invalidateHitTest() {
+        if hitTestInFlight {
+            hitTestGeneration += 1
+            hitTestInFlight = false
+        }
+        lastHitPoint = nil
+    }
+
+    private func clearPointerHit() {
+        let shouldEndHover = hitTestInFlight || hoverZone != nil
+        invalidateHitTest()
+        panel.ignoresMouseEvents = true
+        if hoverZone != nil {
+            hoverZone = nil
+            NSCursor.arrow.set()
+        }
+        if shouldEndHover && pageReady { evaluate("window.mikuCompanion?.endHover?.()") }
     }
 
     func setLanguage(_ language: String) {
@@ -514,8 +549,66 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
 
     private func updateScreenFrame() {
         let frame = Self.targetScreenFrame()
+        let frameChanged = panel.frame != frame
         backgroundPanel.setFrame(frame, display: true)
         panel.setFrame(frame, display: true)
+        guard frameChanged else { return }
+        invalidateHitTest()
+        updateMousePassthrough()
+        refreshPointerPolling()
+    }
+
+    private func observeRenderState() {
+        powerSourceMonitor = DesktopPowerSourceMonitor { [weak self] in self?.refreshRenderBudget() }
+        // Read thermalState before observing: ProcessInfo starts its notifications lazily.
+        refreshRenderBudget()
+        let workspace = NSWorkspace.shared.notificationCenter
+        let events: [(Notification.Name, DesktopRenderPolicy.Event)] = [
+            (NSWorkspace.screensDidSleepNotification, .screensSleep),
+            (NSWorkspace.screensDidWakeNotification, .screensWake),
+            (NSWorkspace.willSleepNotification, .systemSleep),
+            (NSWorkspace.didWakeNotification, .systemWake),
+            (NSWorkspace.sessionDidResignActiveNotification, .sessionInactive),
+            (NSWorkspace.sessionDidBecomeActiveNotification, .sessionActive)
+        ]
+        for (name, event) in events {
+            workspaceObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.renderPolicy.receive(event)
+                if name == NSWorkspace.didWakeNotification || name == NSWorkspace.screensDidWakeNotification {
+                    self.updateScreenFrame()
+                }
+                self.refreshRenderBudget()
+            })
+        }
+        for name in [ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange, .mikuDesktopEnergyModeChanged] {
+            powerObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.refreshRenderBudget()
+            })
+        }
+    }
+
+    private func refreshRenderBudget() {
+        let process = ProcessInfo.processInfo
+        let budget = renderPolicy.budget(
+            mode: DesktopRenderPolicy.storedMode(),
+            onBattery: DesktopPowerSourceMonitor.isOnBattery,
+            systemLowPower: process.isLowPowerModeEnabled,
+            thermal: process.thermalState
+        )
+        guard budget != renderBudget else { return }
+        renderBudget = budget
+        if budget.paused { dragActive = false }
+        for (view, ready) in [(backgroundWebView!, backgroundReady), (webView!, pageReady)] where ready {
+            pushRenderBudget(to: view)
+        }
+        refreshPointerPolling()
+    }
+
+    private func pushRenderBudget(to view: WKWebView) {
+        guard let data = try? JSONSerialization.data(withJSONObject: renderBudget.payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        evaluate("window.mikuDesktopRenderBudget = \(json); window.mikuCompanion?.setRenderBudget?.(window.mikuDesktopRenderBudget)", in: view)
     }
 
     private func makePanel(frame: CGRect, contentView: NSView, level: NSWindow.Level, transparent: Bool) -> NSPanel {
@@ -559,10 +652,12 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
               let sceneJSON = String(data: data, encoding: .utf8) else { return }
         let pinned = (UserDefaults.standard.object(forKey: Self.pinnedAnchorKey) as? Double).map { String($0) } ?? "null"
         let script = """
+        window.mikuDesktopInteractive = \(interactive ? "true" : "false");
         (function waitForMiku(attempt) {
           const companion = window.mikuCompanion;
           if (companion) {
-            companion.setInteractive(\(interactive ? "true" : "false"));
+            companion.setRenderBudget?.(window.mikuDesktopRenderBudget);
+            companion.setInteractive(window.mikuDesktopInteractive);
             companion.setRotationInterval?.(\(SceneRotation.seconds));
             companion.setPinnedAnchor?.(\(pinned));
             companion.setLanguage?.("\(AppLanguage.resolved.rawValue)");
@@ -571,6 +666,7 @@ final class WallpaperWindowController: NSObject, WKNavigationDelegate, WKScriptM
           if (attempt < 100) setTimeout(() => waitForMiku(attempt + 1), 100);
         })(0)
         """
+        pushRenderBudget(to: webView)
         evaluate(script, in: webView)
     }
 

@@ -9,7 +9,7 @@ import { createProps } from '../Wallpaper/companion/props.js';
 const modelPath = new URL('../Wallpaper/assets/companion-model/tda/miku.pmx', import.meta.url);
 const companionSource = fs.readFileSync(new URL('../Wallpaper/companion/companion.js', import.meta.url), 'utf8');
 
-function objectLiteral(name) {
+function objectLiteral(name, bindings = {}) {
   const start = companionSource.indexOf(`const ${name} =`);
   assert.notEqual(start, -1, `${name} must exist`);
   const open = companionSource.indexOf('{', start);
@@ -17,7 +17,9 @@ function objectLiteral(name) {
   for (let index = open; index < companionSource.length; index += 1) {
     if (companionSource[index] === '{') depth += 1;
     else if (companionSource[index] === '}') depth -= 1;
-    if (depth === 0) return Function(`return (${companionSource.slice(open, index + 1)})`)();
+    if (depth === 0) {
+      return Function(...Object.keys(bindings), `return (${companionSource.slice(open, index + 1)})`)(...Object.values(bindings));
+    }
   }
   throw new Error(`Could not extract ${name}`);
 }
@@ -35,10 +37,11 @@ function sourceFor(name) {
   throw new Error(`Could not extract ${name}`);
 }
 
-function loadRig() {
-  const bytes = fs.readFileSync(modelPath);
+function loadRig(path = modelPath) {
+  const bytes = fs.readFileSync(path);
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  const parsed = new Parser().parsePmx(buffer, true);
+  const parser = new Parser();
+  const parsed = String(path).endsWith('.pmd') ? parser.parsePmd(buffer, true) : parser.parsePmx(buffer, true);
   const model = new THREE.Object3D();
   const allBones = parsed.bones.map(data => {
     const bone = new THREE.Bone();
@@ -280,5 +283,63 @@ test('tilted Santa hat stays below the canopy support envelope', () => {
         assert.ok(local.y < length - drop, `Santa hat clears at head rotation ${pitch},${yaw},${roll}`);
       }
     });
+  }
+});
+
+function placeAnimasaDrink(rig, yaw) {
+  rotateBone(rig, '右腕', [-0.03, 0, 0.5]);
+  rotateBone(rig, '右ひじ', [-0.04, -0.02, -0.12]);
+  rotateBone(rig, '右手首', [-0.03, 0, 0.06]);
+  rig.model.rotation.y = yaw;
+  rig.model.geometry = { userData: { MMD: { format: rig.parsed.metadata.format } } };
+
+  const props = createProps(THREE);
+  const bindings = {
+    THREE,
+    state: rig,
+    props,
+    propState: { shown: 'drink', hold: { x: 1 } },
+    sleepState: { lying: false },
+    easeBetween: THREE.MathUtils.smoothstep,
+    setMorph: () => {},
+    rotateBone: (bone, x, y, z, weight = 1) => rotateBone(rig, bone, [x * weight, y * weight, z * weight]),
+    twistBone: (bone, child, angle, weight = 1) => twistBone(rig, bone, child, angle * weight)
+  };
+  for (const name of ['HOLD_POSES', 'HOLD_GRIPS', 'HOLD_TWIST', 'GRIP_THUMB', 'GRIP_CENTER', 'PROP_FIT', 'FINGER_CURL']) {
+    bindings[name] = objectLiteral(name);
+  }
+  for (const name of ['fistVectors', 'propVectors']) bindings[name] = objectLiteral(name, { THREE });
+  const sources = [
+    'drinkSipAmount', 'applyHoldPose', 'curlFingers', 'gripShape',
+    'gripThumb', 'fistFrame', 'pointAlong', 'placeHandProps'
+  ].map(sourceFor).join('\n');
+  Function(...Object.keys(bindings), `${sources}\napplyHoldPose('drink', 1, 6.8); placeHandProps(6.8);`)(...Object.values(bindings));
+  return props.hand.drink;
+}
+
+test('Animasa reaches the lip with the straw facing front and while turning', () => {
+  const animasa = new URL('../Wallpaper/assets/companion-model/miku_v2.pmd', import.meta.url);
+  let firstTip;
+  for (const yaw of [0, -0.45, 0.45]) {
+    const rig = loadRig(animasa);
+    const cup = placeAnimasaDrink(rig, yaw);
+    assert.ok(cup.visible);
+    const head = rig.bones.get('頭');
+    const straw = cup.children.find(child => child.geometry.parameters.radiusTop === 0.07);
+    const tip = head.worldToLocal(straw.localToWorld(new THREE.Vector3(0, straw.geometry.parameters.height / 2, 0)));
+
+    const { bones, morphs, vertices } = rig.parsed;
+    // Animasa's front lip vertex, fully weighted to the head, at the sip's う influence.
+    const lipVertex = 12006;
+    const lipMorph = morphs.find(morph => morph.name === 'う').elements.find(
+      element => morphs[0].elements[element.index].index === lipVertex
+    );
+    const lip = new THREE.Vector3().fromArray(vertices[lipVertex].position)
+      .addScaledVector(new THREE.Vector3().fromArray(lipMorph.position), 0.5)
+      .sub(new THREE.Vector3().fromArray(bones[vertices[lipVertex].skinIndices[0]].position));
+    const distance = tip.distanceTo(lip);
+    assert.ok(distance < 0.15, `straw misses the lip at yaw ${yaw}: ${distance}`);
+    if (firstTip) assert.ok(tip.distanceTo(firstTip) < 1e-6, 'turning changes where the straw meets the mouth');
+    firstTip ??= tip;
   }
 });

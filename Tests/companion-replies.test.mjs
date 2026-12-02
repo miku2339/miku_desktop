@@ -116,6 +116,7 @@ function createHarness({ reduced = false } = {}) {
     reducedMotion,
     relationship,
     renderState() {},
+    renderScheduler: { refresh() {} },
     resetMorphs: () => influences.fill(0),
     showsCharacter: true,
     speechBubble,

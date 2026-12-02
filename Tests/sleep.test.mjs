@@ -53,6 +53,18 @@ test('she waits while you hold her, and only dozes without a bed', () => {
   assert.equal(cycle.step({ time: 10, wantAsleep: false }).phase, 'awake');
 });
 
+test('a grab during wind-down or a standing doze keeps her out of bed until released', () => {
+  const cycle = createSleepCycle({ windDown: 1, fade: 0.5 });
+  const step = (time, busy, canLie = true) => cycle.step({ time, wantAsleep: true, busy, canLie }).phase;
+  assert.equal(step(0, false), 'windingDown');
+  assert.equal(step(0.9, true), 'windingDown');
+  assert.equal(step(2, true), 'windingDown');
+  assert.equal(step(2.1, false), 'windingDown');
+  assert.equal(step(3.1, false, false), 'dozing');
+  assert.equal(step(3.2, true), 'dozing');
+  assert.equal(step(3.3, false), 'dimming');
+});
+
 test('a lost blanket fades her back to a standing doze', () => {
   const cycle = createSleepCycle({ windDown: 1, fade: 0.5 });
   cycle.step({ time: 0, wantAsleep: true, canLie: true });

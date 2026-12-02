@@ -5,16 +5,18 @@ import { createCarry } from './carry.js';
 import { createTouchGestures } from './touch-gestures.js';
 import { createShake, shakeAftermath } from './shake.js';
 import { createGestures, GESTURE_PHRASES } from './gestures.js';
-import { createRoutine, createVariety } from './variety.js';
+import { createActivityFatigue, createRoutine, createVariety, idleContextWeights } from './variety.js';
 import { createDailyActivities } from './daily-activities.js';
 import { characterEnvironment, defaultWeather, normalizeWeather, timeAnchors, useShibuyaScramble } from './environment.js';
 import { createAmbient } from './ambient.js';
 import { createRelationship, RELATIONSHIP_TOUCH_KINDS } from './relationship.js';
 import { shouldFallBack, streamTalk, talkFrame, textTalk, voiceTalk } from './talking.js';
 import { checkLoop, shouldReportError } from './loop-health.js';
+import { createRenderScheduler } from './render-scheduler.js';
 import { canUseRoomBed, DEFAULT_ROOM_LAYOUT, loadRoomLayout, roomViewportGeometry } from './room-layout.js';
 import { createSleepCycle, isAsleep, normalizeOverride, scheduledAsleep } from './sleep.js';
 import { createSleepPoser, stirEnvelope } from './sleep-pose.js';
+import { createSecondaryMotion } from './secondary-motion.js';
 import { createNativeBridge } from './bridge.js';
 import { OutlineEffect } from './vendor/effects/OutlineEffect.js';
 import { chooseHandProp, createProps, hatFor, isTeaTime } from './props.js';
@@ -151,10 +153,10 @@ const ALLOWED_EMOTIONS = new Set(['happy', 'curious', 'sleepy', 'calm', 'dizzy',
 // Body language the chat reply can ask for (see LocalAI.allowedActions).
 const REPLY_GESTURES = ['bow', 'shakeHead', 'laugh', 'clap', 'shy', 'sad', 'pout', 'surprised'];
 const ALLOWED_REPLY_ACTIONS = new Set(['wave', 'stretch', 'rest', 'idle', 'nod', 'think', 'cheer', 'dance', 'idolPose', 'yawn', ...REPLY_GESTURES]);
-const GESTURE_TYPES = ['dance', 'idolPose', 'think', 'tidyHair', 'yawn', 'doze', 'sneeze', 'cheer', 'bored', 'shiver', 'skyLook', 'startle', ...REPLY_GESTURES];
+const GESTURE_TYPES = ['dance', 'idolPose', 'think', 'tidyHair', 'yawn', 'doze', 'sneeze', 'cheer', 'excited', 'bored', 'shiver', 'skyLook', 'startle', ...REPLY_GESTURES];
 const INTERACTION_TYPES = new Set(['headPat', 'headStroke', 'poke', 'wave', 'stretch', 'rest', 'hello', 'look', 'move', 'dizzy', 'ouch', 'boundary', 'snub', 'forgive', 'rps', ...GESTURE_TYPES]);
 // Idle actions she isn't in the mood for while she's upset with you.
-const CHEERFUL_ACTIONS = new Set(['dance', 'idolPose', 'cheer', 'bored', 'hum', 'wave', 'clap', 'laugh', 'shy']);
+const CHEERFUL_ACTIONS = new Set(['dance', 'idolPose', 'cheer', 'excited', 'bored', 'hum', 'wave', 'clap', 'laugh', 'shy']);
 // Waving is for hello and goodbye. Waving again so soon looks like a tic, so within this
 // many seconds of the last wave she nods instead (a tap on her hand gets a shorter gap).
 const WAVE_GAP = 150;
@@ -179,6 +181,7 @@ const state = {
   layer: layerMode,
   mode: 'fallback',
   ready: false,
+  initialized: false,
   error: null,
   model: null,
   modelURL: null,
@@ -212,8 +215,7 @@ const state = {
   activeElapsed: 0,
   previewHour: null,
   previewElapsed: null,
-  lastTimestamp: null,
-  raf: null,
+  contextLost: false,
   renderedAt: 0,
   pinnedAnchor: null,
   sceneSlotSeconds: 300,
@@ -686,9 +688,11 @@ speechBubble.replaceChildren(bubbleName, bubbleText);
 function startTalking(text) {
   if (!showsCharacter || reducedMotion.matches) {
     state.talk = null;
+    renderScheduler.refresh();
     return;
   }
   state.talk = textTalk(text, currentElapsed());
+  renderScheduler.refresh();
 }
 
 function applyTalking(elapsed) {
@@ -737,6 +741,7 @@ function startVoice(payload = {}) {
     const needed = Math.min(120, duration) * 1000 + 1500;
     hideBubbleAfter(Math.max(needed, (state.bubbleHideAt || 0) - performance.now()));
   }
+  renderScheduler.refresh();
   return true;
 }
 
@@ -749,11 +754,13 @@ function startVoiceStream(payload = {}) {
   state.streamingVoice = true;
   state.talk = reducedMotion.matches ? null : talk;
   clearTimeout(state.bubbleTimer);
+  renderScheduler.refresh();
   return true;
 }
 
 function pauseVoiceStream() {
   if (state.talk?.streaming) state.talk = null;
+  renderScheduler.refresh();
   return true;
 }
 
@@ -764,6 +771,7 @@ function stopVoice() {
     state.streamingVoice = false;
     if (speechBubble.classList.contains('visible')) hideBubbleAfter(1500);
   }
+  renderScheduler.refresh();
   return true;
 }
 
@@ -798,6 +806,7 @@ function showBubble(text, emotion = 'calm', duration = null, { talk = true } = {
   // Longer replies stay up longer so they can actually be read.
   const visibleFor = duration ?? THREE.MathUtils.clamp(3800 + [...safeText].length * 110, 4200, 14000);
   hideBubbleAfter(visibleFor);
+  renderScheduler.refresh();
 }
 
 function setThinking(thinking) {
@@ -815,6 +824,7 @@ function setThinking(thinking) {
   } else if (speechBubble.classList.contains('thinking')) {
     speechBubble.classList.remove('visible', 'thinking');
   }
+  renderScheduler.refresh();
 }
 
 // How she feels about you; the app sends the remembered values (see setRelationship).
@@ -842,11 +852,17 @@ function holdAnchor(anchor, elapsed, seconds = 12) {
   };
 }
 
-function handLeadingAnchor(anchor) {
+function groundAnchor(anchor) {
   const target = THREE.MathUtils.clamp(anchor, 0.16, 0.68);
   if (state.activeScene !== 'room') return target;
   const [left, , width] = roomGeometry.clearForeground;
   return THREE.MathUtils.clamp(target, left, left + width);
+}
+
+function activePointerAnchor(handHeld, dragging, leading) {
+  if (dragging || leading) return state.anchorHold?.anchor ?? null;
+  if (handHeld && Number.isFinite(state.pointer?.startAnchor)) return state.pointer.startAnchor;
+  return null;
 }
 
 function startReaction(type, options = {}) {
@@ -872,6 +888,7 @@ function startReaction(type, options = {}) {
     doze: 7.5,
     sneeze: 3.5,
     cheer: 3.5,
+    excited: 3.4,
     bored: 6,
     shiver: 5,
     skyLook: 5.5,
@@ -967,6 +984,7 @@ const WAVE_POSE = { armRaise: 1.32, armForward: -0.32, elbow: 1.15, swing: 0.32,
 const EMISSIVE_NIGHT = [0.78, 0.88, 1.08];
 let grounding;
 let walking;
+let secondaryMotion;
 const carry = createCarry({ maxHeight: 6 });
 // Notices when she's being shaken rather than just carried.
 const shake = createShake();
@@ -975,10 +993,12 @@ const touchGestures = createTouchGestures();
 const rubGestures = createTouchGestures();
 // Every reaction, idle moment and line is drawn fresh, so she never plays the same clip twice in a row.
 const variety = createVariety();
+const activityFatigue = createActivityFatigue();
 const routine = createRoutine({
   seed: (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0,
   startAnchor: POSITION_ANCHORS[0],
-  contextWeights: idleContextWeights
+  contextWeights: () => idleContextWeights(currentHour(), state.weather?.kind,
+    state.previewElapsed === null ? activityFatigue.levelAt(performance.now() / 1000) : 0)
 });
 const dailyActivities = createDailyActivities({
   seed: (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0
@@ -1147,6 +1167,12 @@ const HAIR_BONE = /髪/;
 const CHEST_BONE = /^(上半身2|ﾈｸﾀｲ[０-２0-2])$/;
 const SKIRT_BONE = /スカート|ｽｶｰﾄ|下半身|足/;
 
+function touchedSide(bone, localX) {
+  if (bone?.startsWith('左')) return '左';
+  if (bone?.startsWith('右')) return '右';
+  return localX >= 0 ? '左' : '右';
+}
+
 /** Name of the bone with the most weight on the triangle that was hit. */
 function dominantBone(hit) {
   const mesh = hit?.object;
@@ -1208,6 +1234,36 @@ function raycastWornHat() {
   return hatHits[0] ?? null;
 }
 
+const raycastVertices = new WeakMap();
+
+function raycastModel(raycaster, model) {
+  if (!model.isSkinnedMesh) return raycaster.intersectObject(model, true)[0];
+  const count = model.geometry.attributes.position.count;
+  let cache = raycastVertices.get(model);
+  if (!cache || cache.valid.length !== count) {
+    cache = { valid: new Uint8Array(count), positions: new Float64Array(count * 3) };
+    raycastVertices.set(model, cache);
+  }
+  const { valid, positions } = cache;
+  valid.fill(0);
+  const getVertexPosition = model.getVertexPosition;
+  const ownMethod = Object.hasOwn(model, 'getVertexPosition');
+  // Adjacent triangles share vertices. Skin each vertex once for this pose and ray.
+  model.getVertexPosition = function (index, target) {
+    const offset = index * 3;
+    if (valid[index]) return target.fromArray(positions, offset);
+    getVertexPosition.call(this, index, target).toArray(positions, offset);
+    valid[index] = 1;
+    return target;
+  };
+  try {
+    return raycaster.intersectObject(model, true)[0];
+  } finally {
+    if (ownMethod) model.getVertexPosition = getVertexPosition;
+    else delete model.getVertexPosition;
+  }
+}
+
 function raycastCharacter(clientX, clientY) {
   if (!state.model || !state.interactive) return null;
   const rect = canvas.getBoundingClientRect();
@@ -1216,7 +1272,7 @@ function raycastCharacter(clientX, clientY) {
     -((clientY - rect.top) / rect.height) * 2 + 1
   );
   raycaster.setFromCamera(pointerNdc, camera);
-  const hit = raycaster.intersectObject(state.model, true)[0];
+  const hit = raycastModel(raycaster, state.model);
   const hatHit = raycastWornHat();
   if (hatHit && (!hit || hatHit.distance < hit.distance)) {
     // Touching her hat is touching her head: a pat on the hat.
@@ -1246,7 +1302,7 @@ function raycastCharacter(clientX, clientY) {
     else if (CHEST_BONE.test(bone)) zone = 'chest';
     else if (SKIRT_BONE.test(bone)) zone = 'skirt';
     state.model.worldToLocal(hitLocalPosition.copy(hit.point));
-    return { hit, zone, normalizedHeight, lateral, side: hitLocalPosition.x >= 0 ? '左' : '右' };
+    return { hit, zone, normalizedHeight, lateral, side: touchedSide(bone, hitLocalPosition.x) };
   }
   if (normalizedHeight >= 0.82) zone = 'head';
   else if (normalizedHeight >= 0.43 && (limb || lateral >= 0.19)) zone = 'hand';
@@ -1254,7 +1310,7 @@ function raycastCharacter(clientX, clientY) {
   else if (!hair && normalizedHeight >= 0.47 && normalizedHeight < 0.66 && SKIRT_BONE.test(bone)) zone = 'skirt';
   else if (normalizedHeight >= 0.4) zone = 'torso';
   state.model.worldToLocal(hitLocalPosition.copy(hit.point));
-  return { hit, zone, normalizedHeight, lateral, side: hitLocalPosition.x >= 0 ? '左' : '右' };
+  return { hit, zone, normalizedHeight, lateral, side: touchedSide(bone, hitLocalPosition.x) };
 }
 
 const euler = new THREE.Euler();
@@ -1528,7 +1584,11 @@ function applyBasePose(elapsed) {
     setMorph('ω', 0.25);
     setMorph('怒り', 0.2);
   }
-  if (state.emotion === 'surprised') setMorph('上', 0.3);
+  if (state.emotion === 'surprised') {
+    setMorph('上', 0.3);
+    // Pupils shrink a little in surprise (both Tda models have this morph).
+    setMorph('瞳小', 0.3);
+  }
 
   // Upset with you: no smile, a flat look, head turned a little away.
   const upset = state.upset.x;
@@ -1658,7 +1718,7 @@ function applyStretch(progress, variant = null, elapsed = 0) {
 // throws the twintails and skirt outward and makes them trail behind.
 
 const turning = { yaw: { x: 0, v: 0 }, hair: { x: 0, v: 0 }, glance: { x: 0, v: 0 } };
-function applyTurnFollowThrough(gaitPose, elapsed, cue = 0) {
+function applyTurnFollowThrough(gaitPose, elapsed, cue = 0, heldHand = null) {
   const walkYaw = gaitPose.active ? gaitPose.direction * WALK_TURN_ANGLE * gaitPose.turn : 0;
   // While the watchdog is turning her back round, ignore every deliberate offset.
   const recovering = state.yawWatch.recoverUntil > elapsed;
@@ -1707,7 +1767,7 @@ function applyTurnFollowThrough(gaitPose, elapsed, cue = 0) {
       rotateBone(`${side}足`, -0.07 * pivot, 0, 0);
       rotateBone(`${side}ひざ`, 0.14 * pivot, 0, 0);
       rotateBone(`${side}足首`, -0.07 * pivot, 0, 0);
-      rotateBone(`${side}腕`, 0, 0, (side === '左' ? 1 : -1) * 0.06 * pivot);
+      if (side !== heldHand) rotateBone(`${side}腕`, 0, 0, (side === '左' ? 1 : -1) * 0.06 * pivot);
     }
   }
 
@@ -2022,7 +2082,7 @@ function applyNod(progress, curious = false, variant = null) {
   setSmile(Math.max(0.12, 0.46 * weight));
 }
 
-function applyWalk(pose) {
+function applyWalk(pose, heldHand = null) {
   const { direction, weight } = pose;
   const motion = pose.motion ?? Math.abs(pose.stride);
   const phase = pose.phase ?? 0;
@@ -2055,9 +2115,11 @@ function applyWalk(pose) {
   applySkirtFollow(-0.22 * legs, 0.22 * legs, weight);
   // Each arm swings forward with the opposite leg.
   for (const [side, forward] of [['左', -arms], ['右', arms]]) {
+    if (side === heldHand) continue;
     // An arm holding something (umbrella, drink…) stays with it.
     const free = weight * (1 - heldArmWeight(side));
-    rotateBone(`${side}腕`, -0.3 * forward, 0, 0, free);
+    // The swing axis tilts with the lowered arm, so tuck it in to keep the hand by her side.
+    rotateBone(`${side}腕`, -0.3 * forward, 0, (side === '左' ? -1 : 1) * 0.25 * Math.abs(forward), free);
     // Elbows stay soft, bending more as the arm swings forward; the hand trails a little.
     rotateBone(`${side}ひじ`, -(0.12 * motion + 0.28 * Math.max(0, forward)), 0, 0, free);
     rotateBone(`${side}手首`, 0.06 * forward, 0, 0, free);
@@ -2176,6 +2238,7 @@ function updateStandingStance(gaitPose, gaitDisabled) {
 function updateModel(elapsed) {
   if (!state.model) return;
   if (sleepState.lying) {
+    activityFatigue.observe('idle', performance.now() / 1000);
     props?.hideHandProps();
     updateHat();
     updateSleepingModel(elapsed);
@@ -2256,8 +2319,6 @@ function updateModel(elapsed) {
       side: state.pointer.side,
       variant: state.pointer.variant,
       progress: Math.min(1, (elapsed - state.pointer.started) / 0.35),
-      // Pulled along by the hand: she walks to follow your cursor.
-      leading: Boolean(state.pointer.leading),
       toAnchor: state.anchorHold?.anchor
     } : null;
   if (handHeld && !carrying && !state.pointer.greeted && elapsed - state.pointer.started >= 0.6) {
@@ -2283,9 +2344,11 @@ function updateModel(elapsed) {
   resetMorphs();
   state.model.rotation.set(0, 0, 0);
   if (state.model.scale.x !== MODEL_SCALE) state.model.scale.setScalar(MODEL_SCALE);
-  let anchor = reducedMotion.matches
-    ? (state.pinnedAnchor ?? POSITION_ANCHORS[1])
-    : heldAnchorAt(routineAnchor, elapsed);
+  const dragging = Boolean(state.pointer?.dragging);
+  const leading = handHeld && Boolean(state.pointer.leading);
+  let anchor = activePointerAnchor(handHeld, dragging, leading) ?? (reducedMotion.matches
+    ? state.pinnedAnchor ?? POSITION_ANCHORS[1]
+    : heldAnchorAt(routineAnchor, elapsed));
   if (reaction?.type === 'move') {
     anchor = THREE.MathUtils.lerp(
       reaction.fromAnchor,
@@ -2293,16 +2356,11 @@ function updateModel(elapsed) {
       walkingProgress(reaction.fromAnchor, reaction.toAnchor, reaction.progress, reaction.duration)
     );
   }
-  const dragging = Boolean(state.pointer?.dragging);
-  if (dragging) anchor = state.anchorHold?.anchor ?? anchor;
-  else if (state.activeScene === 'room') {
-    const [left, , width] = roomGeometry.clearForeground;
-    anchor = THREE.MathUtils.clamp(anchor, left, left + width);
-  }
+  if (!dragging) anchor = groundAnchor(anchor);
   // Follow the target position with a soft spring: she trails the cursor while
   // dragged and sways to a stop when released.
   if (springs.anchor.x === null) springs.anchor.x = anchor;
-  if (reducedMotion.matches && dragging) {
+  if (reducedMotion.matches && (dragging || leading)) {
     springs.anchor.x = anchor;
     springs.anchor.v = 0;
   } else anchor = springTo(springs.anchor, anchor, dragging ? 2.6 : 3.4, dragging ? 0.62 : 0.9);
@@ -2316,16 +2374,24 @@ function updateModel(elapsed) {
     : reaction ? `interactive-${reaction.type}` : behavior.name;
 
   const behaviorName = reaction?.type || behavior.name;
-  const led = behaviorName === 'handHold' && reaction?.leading && Number.isFinite(reaction.toAnchor)
+  activityFatigue.observe(
+    state.previewElapsed === null ? behaviorName : 'idle',
+    performance.now() / 1000,
+    (1 - behavior.progress) * behavior.duration
+  );
+  const heldHand = behaviorName === 'handHold' ? behavior.side : null;
+  const followingHand = behaviorName === 'handHold' && leading;
+  const led = followingHand && Number.isFinite(reaction.toAnchor)
     && Math.abs(reaction.toAnchor - state.currentAnchor) > 0.012;
   const walkingBehavior = behaviorName === 'walk' || behaviorName === 'move' || led;
-  const destinationAnchor = behavior.toAnchor ?? POSITION_ANCHORS[behavior.to] ?? anchor;
+  const destinationAnchor = groundAnchor(behavior.toAnchor ?? POSITION_ANCHORS[behavior.to] ?? anchor);
   const gaitDisabled = reducedMotion.matches || dragging || carrying;
   if (gaitDisabled) walking?.reset();
   const gaitPose = gaitDisabled
     ? { active: false, weight: 0, direction: 1, turn: 0, stride: 0 }
     : walking?.update({
       walking: walkingBehavior,
+      continuous: followingHand,
       rootX: state.model.position.x,
       destinationX: screenAnchorToWorld(destinationAnchor),
       delta: springDelta
@@ -2375,9 +2441,9 @@ function updateModel(elapsed) {
   if (state.emotion !== 'calm' && elapsed - (state.emotionAt ?? elapsed) > 40) state.emotion = 'calm';
   // Upset: she stands half turned away from you until you've apologised.
   if (!carrying && !dragging) state.turnOffset += state.upset.side * 0.6 * state.upset.x;
-  if (gaitPose.active) applyWalk(gaitPose);
+  if (gaitPose.active) applyWalk(gaitPose, heldHand);
   else for (const spring of [springs.walkArms, springs.walkDip, springs.walkSway, springs.walkBack]) spring.x = spring.v = 0;
-  applyTurnFollowThrough(gaitPose, elapsed, turnCue(routineBehavior, elapsed, !reaction && !dragging && !carrying));
+  applyTurnFollowThrough(gaitPose, elapsed, turnCue(routineBehavior, elapsed, !reaction && !dragging && !carrying), heldHand);
   if (behaviorName === 'headPat' || behaviorName === 'headStroke') applyHeadPat(behavior.progress, behavior.variant);
   if (behaviorName === 'headStroke') rotateBone('頭', 0, 0, Math.sin(elapsed * 3.6) * 0.02 * gestureEnvelope(behavior.progress));
   if (behaviorName === 'hello') applyNod(behavior.progress, true, behavior.variant);
@@ -2402,6 +2468,9 @@ function updateModel(elapsed) {
   if (!gaitDisabled) walking?.solve();
   // Standing: feet stay planted while gestures sway her hips (no sliding).
   updateStandingStance(gaitPose, gaitDisabled);
+  // Twintails and skirt hem trail behind her movement and swing back into place.
+  if (reducedMotion.matches) secondaryMotion?.reset();
+  else secondaryMotion?.apply(state.model, springDelta);
   state.model.updateMatrixWorld(true);
 }
 
@@ -2435,7 +2504,7 @@ const HOLD_POSES = {
   closedUmbrella: { '右腕': [0, 0.15, 0.05], '右ひじ': [0, 0.35, 0], '右手首': [0, 0, 0] },
   umbrella: { '右腕': [0.48, 0.5, -0.71], '右ひじ': [-0.63, 0.4, 0.12], '右手首': [-0.87, 0.5, -0.1] },
   drink: { '右腕': [-0.18, -0.36, 0.27], '右ひじ': [0.02, 1.83, -0.2], '右手首': [-0.44, 0.14, -0.19] },
-  sip: { '右腕': [-0.45, 0.78, 0.94], '右ひじ': [-0.69, 1.77, -0.62], '右手首': [-0.72, -0.99, 0.71], '頭': [0.06, 0, 0] },
+  sipAnimasa: { '右腕': [-0.23, 0.58, 0.82], '右ひじ': [-0.69, 1.77, -0.62], '右手首': [-0.72, -0.99, 0.71], '頭': [0.06, 0, 0] },
   sipTda: { '右腕': [-0.12, 0.64, 0.82], '右ひじ': [-0.69, 1.75, -0.62], '右手首': [-0.81, -0.93, 0.94], '頭': [0.06, 0, 0] },
   sipV4X: { '右腕': [-0.01, 0.58, 0.78], '右ひじ': [-0.67, 1.78, -0.58], '右手首': [-0.83, -0.88, 1.07], '頭': [0.06, 0, 0] },
   leek: { '右腕': [-0.21, 0.87, -0.97], '右ひじ': [-0.02, -0.54, -0.4], '右手首': [0.11, -0.5, 0.48] },
@@ -2468,10 +2537,10 @@ function applyHoldPose(name, weight, elapsed) {
     // A sip every few seconds: the cup comes up to her mouth and goes back down.
     const sip = drinkSipAmount(elapsed);
     if (sip > 0.001) {
-      // The two Tda rigs have different arm lengths and lip heights.
-      const sipPose = state.modelURL?.includes('/tda-v4x/')
+      // The three rigs have different arm lengths and lip heights.
+      const sipPose = state.model?.userData.isTdaV4X
         ? HOLD_POSES.sipV4X
-        : state.model?.geometry.userData.MMD?.format === 'pmx' ? HOLD_POSES.sipTda : HOLD_POSES.sip;
+        : state.model?.geometry.userData.MMD?.format === 'pmx' ? HOLD_POSES.sipTda : HOLD_POSES.sipAnimasa;
       extra = { pose: sipPose, amount: sip };
     }
     if (sip > 0.5) setMorph('う', 0.5 * weight);
@@ -2754,7 +2823,7 @@ function placeHandProps(elapsed) {
     // The cup sits in the grip, its side against her palm, held a little below the middle.
     // It turns with her hand, but she keeps it mostly upright so nothing spills.
     const sip = drinkSipAmount(elapsed);
-    const yaw = state.model?.geometry.userData.MMD?.format === 'pmx' ? state.model.rotation.y * sip : 0;
+    const yaw = (state.model?.rotation.y ?? 0) * sip;
     const cupAxis = propVectors.side.copy(fist.axis).lerp(propVectors.up, PROP_FIT.cupUpright);
     pointAlong(object, cupAxis.applyAxisAngle(propVectors.up, -yaw));
     object.position.addScaledVector(fist.inward, PROP_FIT.cupOut).addScaledVector(fist.along, PROP_FIT.cupAlong)
@@ -3076,23 +3145,6 @@ function applyBeat(elapsed) {
 
 // ---- More actions, reactions and micro-expressions --------------------------
 
-function idleContextWeights() {
-  // Called while the idle routine is being planned: the hour and weather tilt the odds.
-  const hour = currentHour();
-  const weather = state.weather?.kind;
-  const late = hour >= 22 || hour < 5;
-  const evening = hour >= 20 || hour < 7;
-  return {
-    doze: late ? 1.6 : evening ? 0.4 : 0.03,
-    yawn: late ? 1.5 : evening ? 1 : hour >= 13 && hour < 15 ? 0.9 : 0.4,
-    cheer: hour >= 6 && hour < 11 ? 1.3 : 0.5,
-    dance: late ? 0.5 : 1.1,
-    sneeze: weather === 'snow' || weather === 'rain' ? 0.9 : 0.25,
-    shiver: weather === 'snow' ? 1.6 : 0,
-    skyLook: weather === 'rain' || weather === 'snow' ? 1.3 : 0
-  };
-}
-
 function floatSymbol(text, kind, every = 0.5, dx = 0) {
   const elapsed = currentElapsed();
   const key = `lastSymbol-${kind}`;
@@ -3354,6 +3406,7 @@ function applySleepVisibility(periodWeights) {
 }
 
 function updateSleepingModel(elapsed) {
+  secondaryMotion?.reset();
   updateHoverBlend(elapsed, true);
   resetSkeleton();
   resetMorphs();
@@ -3883,6 +3936,7 @@ async function loadModel() {
     while (state.bones.has(`スカート_0_${state.skirtRootCount}`)) state.skirtRootCount += 1;
     state.skirtAngles = skirtRootAngles(state.skirtRootCount);
     walking = createWalking({ model: state.model, bones: state.bones, restPose: state.restPose });
+    secondaryMotion = createSecondaryMotion({ bones: state.bones });
     state.morphs = { ...(state.model.morphTargetDictionary || {}) };
     state.ready = true;
     state.mode = 'webgl-mmd';
@@ -3903,6 +3957,7 @@ function currentHour() {
 }
 
 function renderState(timestamp) {
+  if (document.hidden || state.contextLost || renderScheduler.status().paused) return;
   const elapsed = currentElapsed();
   const hour = currentHour();
   updateSleep(elapsed, hour);
@@ -3945,10 +4000,19 @@ function renderState(timestamp) {
     updateCharacterBounds(timestamp);
   }
   state.renderedAt = timestamp;
+  renderScheduler.refresh();
 }
 
 function sceneIsCrossfading(elapsed) {
   return Object.values(sceneWeightsAt(elapsed)).some(weight => weight > 0.001 && weight < 0.999);
+}
+
+function renderInteractionActive() {
+  if (!showsCharacter || reducedMotion.matches) return false;
+  if (state.pointer?.dragging || state.pointer?.leading) return true;
+  const talk = state.talk;
+  const elapsed = currentElapsed();
+  return !state.thinking && Boolean(talk) && elapsed >= talk.start && elapsed <= talk.end + 0.15;
 }
 
 function frameInterval() {
@@ -3964,17 +4028,12 @@ function frameInterval() {
 // Errors while rendering, reported once per message per ten minutes.
 const frameErrorReports = new Map();
 
-function frame(timestamp) {
-  // Ask for the next frame first, so an error while rendering can't stop the loop for good.
-  state.raf = requestAnimationFrame(frame);
-  const interval = frameInterval();
-  if (state.lastTimestamp === null) state.lastTimestamp = timestamp;
-  const delta = Math.min((timestamp - state.lastTimestamp) / 1000, 0.1);
-  state.lastTimestamp = timestamp;
-  state.lastFrameAt = performance.now();
-  if (state.previewElapsed === null) state.activeElapsed += delta;
-
-  if (timestamp - state.renderedAt >= interval) {
+const renderScheduler = createRenderScheduler({
+  interval: frameInterval,
+  active: renderInteractionActive,
+  onFrame(timestamp, delta) {
+    state.lastFrameAt = performance.now();
+    if (state.previewElapsed === null) state.activeElapsed += delta;
     try {
       renderState(timestamp);
     } catch (error) {
@@ -3984,18 +4043,39 @@ function frame(timestamp) {
       }
     }
   }
-}
+});
 
 function startLoop() {
-  if (state.raf !== null || document.hidden) return;
-  state.lastTimestamp = null;
-  state.raf = requestAnimationFrame(frame);
+  if (!state.initialized || document.hidden || state.contextLost) return;
+  renderScheduler.start();
 }
 
 function stopLoop() {
-  if (state.raf !== null) cancelAnimationFrame(state.raf);
-  state.raf = null;
-  state.lastTimestamp = null;
+  activityFatigue.observe('idle', performance.now() / 1000);
+  renderScheduler.stop();
+  state.lastModelElapsed = null;
+  springDelta = 0;
+}
+
+function applyRenderBudget(budget) {
+  if (document.hidden || state.contextLost) stopLoop();
+  const previous = renderScheduler.status();
+  const next = renderScheduler.setBudget(budget);
+  if (previous.paused !== next.paused) {
+    state.lastModelElapsed = null;
+    springDelta = 0;
+  }
+  if (!previous.paused && next.paused) {
+    activityFatigue.observe('idle', performance.now() / 1000);
+    finishPointer(null, { reset: true });
+    endHover();
+    carry.reset();
+    shake.reset();
+    state.pendingShake = null;
+    state.lastImpact = 0;
+  }
+  if (!next.paused) startLoop();
+  return next;
 }
 
 function normalizedPointer(event) {
@@ -4042,7 +4122,7 @@ function showTouchPhrase(type) {
 }
 
 function handlePointerDown(event) {
-  if (!showsCharacter || !state.interactive || event.button !== 0) return;
+  if (!showsCharacter || !state.interactive || state.pointer || event.button !== 0) return;
   const result = raycastCharacter(event.clientX, event.clientY);
   if (!result || result.zone === 'none') return;
   const point = normalizedPointer(event);
@@ -4135,6 +4215,8 @@ function rubHead(pointer, point, elapsed) {
 }
 
 function moveGrabbedPointer(pointer, event, elapsed) {
+  pointer.lastClientX = event.clientX;
+  pointer.lastClientY = event.clientY;
   const distance = Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY);
   if (pointer.zone === 'head' && !pointer.cheek && !pointer.dragging) {
     const dx = Math.abs(event.clientX - pointer.startX);
@@ -4155,11 +4237,14 @@ function moveGrabbedPointer(pointer, event, elapsed) {
     state.lookTarget = { x: handPoint.x, y: handPoint.y, until: elapsed + 0.6 };
     const dx = event.clientX - pointer.startX;
     const dy = event.clientY - pointer.startY;
-    const lifting = dy < -40 && Math.abs(dy) > Math.abs(dx) * 1.5;
+    const lifting = !pointer.leading && dy < -40 && Math.abs(dy) > Math.abs(dx) * 1.5;
     if (!lifting) {
-      if (Math.abs(dx) > 12) pointer.leading = true;
+      if (!pointer.leading && Math.abs(dx) > 12) {
+        pointer.leading = true;
+        renderScheduler.refresh();
+      }
       if (pointer.leading) {
-        holdAnchor(handLeadingAnchor(pointer.startAnchor + handPoint.x - pointer.startPointX), elapsed, 10);
+        holdAnchor(groundAnchor(pointer.startAnchor + handPoint.x - pointer.startPointX), elapsed, 10);
       }
       return;
     }
@@ -4168,6 +4253,7 @@ function moveGrabbedPointer(pointer, event, elapsed) {
   const point = normalizedPointer(event);
   if (!pointer.dragging) {
     pointer.dragging = true;
+    renderScheduler.refresh();
     endHover();
     if (!reducedMotion.matches) carry.begin({ pointerY: pointer.startWorldY, time: elapsed });
     shake.begin(elapsed);
@@ -4190,24 +4276,35 @@ function moveGrabbedPointer(pointer, event, elapsed) {
 function finishPointer(event = null, { reset = false } = {}) {
   const pointer = state.pointer;
   if (!pointer || (event && pointer.id !== event.pointerId)) return;
-  if (event?.type === 'pointerup') moveGrabbedPointer(pointer, event, currentElapsed());
+  const cancelled = reset || event?.type !== 'pointerup';
+  const elapsed = currentElapsed();
+  // A duplicate position would replace the latest throw velocity with zero.
+  if (!cancelled && (event.clientX !== (pointer.lastClientX ?? pointer.startX)
+    || event.clientY !== (pointer.lastClientY ?? pointer.startY))) {
+    moveGrabbedPointer(pointer, event, elapsed);
+  }
   state.pointer = null;
   if (canvas.hasPointerCapture?.(pointer.id)) canvas.releasePointerCapture?.(pointer.id);
   postNative({ type: 'drag', active: false });
-  if (pointer.leading && !pointer.dragging) {
-    // Led somewhere by the hand: she stays where you took her.
-    state.pinnedAnchor = handLeadingAnchor(state.currentAnchor);
+  if (pointer.leading || pointer.dragging) {
+    // Drop her where she actually reached, even if the cursor moved faster.
+    state.pinnedAnchor = groundAnchor(state.currentAnchor);
     state.anchorHold = null;
+    springs.anchor.v = 0;
     postNative({ type: 'pin', x: state.pinnedAnchor });
+  } else if (pointer.zone === 'hand' && !relationship.offended) {
+    // A stationary hand hold can interrupt a walk with a destination still pending.
+    holdAnchor(state.currentAnchor, elapsed);
   }
   if (pointer.dragging) {
-    // Remember where she was dropped.
-    const anchor = state.anchorHold?.anchor ?? state.currentAnchor;
-    state.pinnedAnchor = THREE.MathUtils.clamp(anchor, 0.16, 0.68);
-    state.anchorHold = null;
-    postNative({ type: 'pin', x: state.pinnedAnchor });
-    const shaken = shake.release(currentElapsed());
-    state.pendingShake = { peak: shaken.peak, at: currentElapsed() };
+    if (cancelled) {
+      shake.reset();
+      state.pendingShake = null;
+      state.lastImpact = 0;
+    } else {
+      const shaken = shake.release(elapsed);
+      state.pendingShake = { peak: shaken.peak, at: elapsed };
+    }
   } else if (event?.type === 'pointerup' && pointer.cheek) {
     if (relationship.snubs('poke')) snubTouch(pointer.side);
     else {
@@ -4222,12 +4319,13 @@ function finishPointer(event = null, { reset = false } = {}) {
     if (relationship.snubs('wave')) {
       if (!pointer.greeted) snubTouch(pointer.side);
     } else {
-      startReaction(waveOrNod(currentElapsed(), TOUCH_WAVE_GAP), { touch: true, side: pointer.side });
+      startReaction(waveOrNod(elapsed, TOUCH_WAVE_GAP), { touch: true, side: pointer.side });
       if (!pointer.greeted) reportTouch('wave');
     }
   }
-  if (reset || reducedMotion.matches) carry.reset();
-  else carry.release({ time: currentElapsed() });
+  if (cancelled || reducedMotion.matches) carry.reset();
+  else carry.release({ time: elapsed });
+  renderScheduler.refresh();
 }
 
 function spawnHoverNote(x, y, zone) {
@@ -4335,6 +4433,7 @@ function hitTest(x, y) {
 
 canvas.addEventListener('webglcontextlost', event => {
   event.preventDefault();
+  state.contextLost = true;
   finishPointer(null, { reset: true });
   carry.reset();
   stopLoop();
@@ -4347,9 +4446,9 @@ canvas.addEventListener('pointermove', handlePointerMove, { passive: true });
 canvas.addEventListener('pointerup', event => finishPointer(event));
 canvas.addEventListener('dblclick', event => {
   // Double-click: her idol pose, peace sign and wink.
-  if (!showsCharacter || !state.interactive) return;
+  if (!showsCharacter || !state.interactive || sleepState.phase !== 'awake' || relationship.offended) return;
   const hit = raycastCharacter(event.clientX, event.clientY);
-  if (!hit || hit.zone === 'none') return;
+  if (!hit || hit.zone === 'none' || hit.zone === 'chest' || hit.zone === 'skirt') return;
   const side = hit.side === '左' ? '左' : '右';
   startReaction('idolPose', { touch: true, side, variant: { ...chooseVariant('idolPose'), side, said: 0, talk: true } });
   postNative({ type: 'haptic' });
@@ -4376,6 +4475,7 @@ function status() {
     model: showsCharacter ? state.modelURL : null,
     modelName: showsCharacter ? state.modelName : null,
     fpsCap: FPS_CAP,
+    renderBudget: renderScheduler.status(),
     dpr: Math.min(window.devicePixelRatio || 1, 1.5),
     reducedMotion: reducedMotion.matches,
     interactive: state.interactive,
@@ -4410,6 +4510,7 @@ function status() {
     turnSpin: turning.yaw.v,
     reaction: state.reaction ? state.reaction.type : null,
     dailyActivity: dailyResult.activity,
+    activityFatigue: activityFatigue.levelAt(performance.now() / 1000),
     dailyStage: dailyResult.stage,
     callOver: dailyResult.calling,
     emotion: state.emotion,
@@ -4443,6 +4544,9 @@ function applyReply(payload = {}, { render = true } = {}) {
 }
 
 window.mikuCompanion = Object.freeze({
+  setRenderBudget(budget = {}) {
+    return applyRenderBudget(budget);
+  },
   setPreview(hour = null, elapsedSeconds = null) {
     state.previewHour = hour === null ? null : normalizeHour(hour);
     const elapsed = elapsedSeconds === null ? null : Number(elapsedSeconds);
@@ -4497,7 +4601,7 @@ window.mikuCompanion = Object.freeze({
     const pinnedAnchor = state.callOverRequested && state.callPinnedAnchor !== undefined
       ? state.callPinnedAnchor
       : state.pinnedAnchor;
-    const targetAnchor = handLeadingAnchor(0.5);
+    const targetAnchor = groundAnchor(0.5);
     const started = dailyActivities.callOver({
       time: currentElapsed(),
       currentAnchor: state.currentAnchor,
@@ -4574,6 +4678,7 @@ window.mikuCompanion = Object.freeze({
       speechBubble.classList.remove('visible', 'thinking');
       bubbleText.textContent = '';
       resetMorphs();
+      renderScheduler.refresh();
     } else if (forgiven && showsCharacter && state.ready && !reducedMotion.matches) {
       startReaction('forgive', { variant: { flip: -state.upset.side, said: 0 } });
     }
@@ -4651,10 +4756,13 @@ window.addEventListener('resize', () => {
 // and tell the app (it keeps a diagnostics log), so the cause can be tracked down.
 let facingAwayChecks = 0;
 window.setInterval(() => {
-  if (!showsCharacter || !state.ready || document.hidden || state.previewElapsed !== null) return;
+  if (!showsCharacter || !state.ready || document.hidden || state.contextLost || state.previewElapsed !== null) return;
+  const loop = renderScheduler.status();
+  if (loop.paused) return;
   const now = performance.now();
   const health = checkLoop({
-    rafPending: state.raf !== null,
+    rafPending: loop.rafPending,
+    timerPending: loop.timerPending,
     lastFrameAt: state.lastFrameAt ?? null,
     now,
     lastReportAt: state.lastStallReportAt
@@ -4723,6 +4831,8 @@ reducedMotion.addEventListener('change', () => {
   renderState(performance.now());
 });
 
+renderScheduler.setBudget(window.mikuDesktopRenderBudget);
+
 try {
   roomLayout = await loadRoomLayout('../assets/scenes/room-layout.json');
   roomGeometry = roomViewportGeometry(roomLayout, window.innerWidth, window.innerHeight);
@@ -4737,6 +4847,7 @@ try {
     state.mode = 'background';
     state.behavior = 'background';
   }
+  state.initialized = true;
   renderState(performance.now());
   startLoop();
 } catch (error) {

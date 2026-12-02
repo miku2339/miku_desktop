@@ -55,11 +55,12 @@ export function createSleepCycle({ windDown = 3.6, fade = 0.7 } = {}) {
         break;
       case 'windingDown':
         if (!wantAsleep) enter('awake', time);
+        else if (busy) since = time;
         else if (elapsed >= windDown) enter(canLie ? 'dimming' : 'dozing', time);
         break;
       case 'dozing':
         if (!wantAsleep) enter('awake', time);
-        else if (canLie) enter('dimming', time);
+        else if (canLie && !busy) enter('dimming', time);
         break;
       case 'dimming':
         if (!canLie) enter(elapsed >= fade ? 'brightening' : 'dozing', time);

@@ -1,7 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createRoutine, createVariety, mulberry32 } from '../Wallpaper/companion/variety.js';
+import {
+  createActivityFatigue,
+  createRoutine,
+  createVariety,
+  idleContextWeights,
+  mulberry32
+} from '../Wallpaper/companion/variety.js';
+
+function observeDance(fatigue, duration, fps, totalDuration = duration) {
+  fatigue.observe('dance', 0, totalDuration);
+  for (let frame = 1; frame <= duration * fps; frame += 1) {
+    const time = frame / fps;
+    fatigue.observe('dance', time, Math.max(0, totalDuration - time));
+  }
+}
 
 test('pick never repeats the previous choice for the same key', () => {
   const variety = createVariety(mulberry32(7));
@@ -102,4 +116,117 @@ test('new idle actions get a style and a duration in range', () => {
   }
   assert.deepEqual([...styles.dance].sort(), ['idol', 'sway', 'twirl']);
   assert.deepEqual([...styles.think].sort(), ['idea', 'plain']);
+});
+
+test('activity fatigue accumulates by danced time and is stable across frame rates', () => {
+  const sampledAt60Fps = createActivityFatigue();
+  observeDance(sampledAt60Fps, 8, 60);
+  assert.equal(sampledAt60Fps.levelAt(8), 1);
+
+  const sampledAt12Fps = createActivityFatigue();
+  observeDance(sampledAt12Fps, 4, 12, 8);
+  assert.ok(Math.abs(sampledAt12Fps.levelAt(4) - 0.5) < 1e-9);
+
+  const sampledAt60FpsHalfway = createActivityFatigue();
+  observeDance(sampledAt60FpsHalfway, 4, 60, 8);
+  assert.ok(Math.abs(sampledAt60FpsHalfway.levelAt(4) - sampledAt12Fps.levelAt(4)) < 1e-9);
+});
+
+test('activity fatigue does not count a covered dance and recovers after its expected end', () => {
+  const covered = createActivityFatigue();
+  covered.observe('dance', 0, 8);
+  covered.observe('idle', 2);
+  const whenCovered = covered.levelAt(2);
+  assert.ok(Math.abs(whenCovered - 0.25) < 1e-9);
+  assert.ok(covered.levelAt(4) < whenCovered);
+  covered.observe('dance', 4, 4);
+  covered.observe('dance', 4.05, 3.95);
+  assert.ok(covered.levelAt(4.05) > covered.levelAt(4));
+
+  const projected = createActivityFatigue();
+  observeDance(projected, 4, 20, 6);
+  const atLastFrame = projected.levelAt(4);
+  assert.ok(projected.levelAt(5.9) > atLastFrame);
+  const atExpectedEnd = projected.levelAt(6);
+  assert.ok(projected.levelAt(7) < atExpectedEnd);
+  assert.equal(projected.levelAt(200), 0);
+});
+
+test('resting recovers activity fatigue faster than ordinary activity', () => {
+  const ordinary = createActivityFatigue();
+  observeDance(ordinary, 8, 20);
+  ordinary.observe('idle', 8);
+
+  const resting = createActivityFatigue();
+  observeDance(resting, 8, 20);
+  resting.observe('rest-standing', 8, 9);
+
+  assert.ok(resting.levelAt(12) < ordinary.levelAt(12));
+  assert.equal(resting.levelAt(17), 0);
+  assert.equal(ordinary.levelAt(128), 0);
+});
+
+test('routine samples context weights only when an action starts after the idle gap', () => {
+  let useCurrentContext = false;
+  let samples = 0;
+  const routine = createRoutine({
+    seed: 7,
+    contextWeights: () => {
+      samples += 1;
+      return useCurrentContext ? { dance: 1e12, walk: 0 } : { walk: 1e12, dance: 0 };
+    }
+  });
+
+  assert.equal(routine.behaviorAt(0).name, 'idle');
+  assert.equal(routine.behaviorAt(1).name, 'idle');
+  assert.equal(routine.restingAnchorAt(1), 0.22);
+  assert.equal(samples, 0);
+
+  useCurrentContext = true;
+  assert.equal(routine.behaviorAt(6).name, 'dance');
+  assert.equal(samples, 1);
+});
+
+test('idle context weights keep the established late-night and weather choices', () => {
+  assert.deepEqual(idleContextWeights(23, 'snow'), {
+    doze: 1.6,
+    yawn: 1.5,
+    cheer: 0.5,
+    dance: 0.5,
+    'rest-standing': 1,
+    sneeze: 0.9,
+    shiver: 1.6,
+    skyLook: 1.3
+  });
+});
+
+test('dancing makes the next idle action favor rest, then enough rest restores the seeded distribution', () => {
+  const fatigue = createActivityFatigue();
+  const baselineWeights = idleContextWeights(12, 'clear', fatigue.levelAt(0));
+  observeDance(fatigue, 8, 20);
+  const dancedWeights = idleContextWeights(12, 'clear', fatigue.levelAt(8));
+  fatigue.observe('rest-standing', 8, 9);
+  const recoveredWeights = idleContextWeights(12, 'clear', fatigue.levelAt(17));
+
+  function countFirstRests(weights) {
+    let rests = 0;
+    for (let seed = 1; seed <= 240; seed += 1) {
+      const routine = createRoutine({ seed, contextWeights: () => weights });
+      let firstAction = null;
+      for (let step = 0; step <= 240 && firstAction === null; step += 1) {
+        const name = routine.behaviorAt(5 + step * 0.05).name;
+        if (name !== 'idle') firstAction = name;
+      }
+      assert.notEqual(firstAction, null, `seed ${seed}`);
+      if (firstAction === 'rest-standing') rests += 1;
+    }
+    return rests;
+  }
+
+  const baselineRests = countFirstRests(baselineWeights);
+  const dancedRests = countFirstRests(dancedWeights);
+  const recoveredRests = countFirstRests(recoveredWeights);
+  assert.ok(baselineRests > 0);
+  assert.ok(dancedRests > baselineRests * 5, `${dancedRests} dance-fatigued rests vs ${baselineRests} baseline rests`);
+  assert.equal(recoveredRests, baselineRests);
 });

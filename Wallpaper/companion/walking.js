@@ -130,10 +130,11 @@ export function createWalking({ model, bones, restPose }) {
     return (upper + lower) * model.scale.y;
   }
 
-  function begin(rootX, destinationX, preserveFeet = false) {
-    const distance = Math.abs(destinationX - rootX);
-    const homeOnly = preserveFeet && distance <= 0.02;
+  function begin(rootX, destinationX, preserveFeet = false, continuous = false) {
+    const targetDistance = Math.abs(destinationX - rootX);
+    const homeOnly = preserveFeet && targetDistance <= 0.02;
     const nominalStep = Math.max(0.5, legWorldLength() * 0.24);
+    const distance = continuous && !homeOnly ? Math.max(targetDistance, nominalStep * 2) : targetDistance;
     let stepCount = Math.max(2, 2 * Math.round(distance / (2 * nominalStep)));
     if (distance / stepCount > nominalStep * 1.25) stepCount += 2;
     const stepLength = distance / stepCount;
@@ -145,10 +146,11 @@ export function createWalking({ model, bones, restPose }) {
       stepCount,
       stepLength,
       motionScale: homeOnly ? 1 : Math.min(1, stepLength / (nominalStep * 0.75)),
-      turnScale: Math.min(1, distance / nominalStep),
+      turnScale: continuous && !homeOnly ? 1 : Math.min(1, targetDistance / nominalStep),
       firstSwingSide: Math.sign(destinationX - rootX) < 0 ? '左' : '右',
       homeOnly,
-      needsHome: preserveFeet
+      needsHome: preserveFeet,
+      continuous
     };
     effectiveU = 0;
     stopping = null;
@@ -193,9 +195,11 @@ export function createWalking({ model, bones, restPose }) {
     return { ...sample, displacement, landingDisplacement };
   }
 
-  function startRecovery(destinationX) {
+  function startRecovery(rootX, destinationX, continuous) {
     recovery = {
+      rootX,
       destinationX,
+      continuous,
       progress: 0,
       starts: Object.fromEntries(SIDE_NAMES.map(side => [side, legs[side].target.clone()])),
       quaternions: Object.fromEntries(SIDE_NAMES.map(side => [side, legs[side].currentTargetQuaternion.clone()]))
@@ -203,7 +207,7 @@ export function createWalking({ model, bones, restPose }) {
     stopping = null;
   }
 
-  function reset() {
+  function finishGait() {
     plan = null;
     weight = 0;
     turnWeight = 0;
@@ -212,16 +216,33 @@ export function createWalking({ model, bones, restPose }) {
     recovery = null;
     initializedFeet = false;
     lastRootX = null;
+  }
+
+  function reset() {
+    finishGait();
     lastPose = { active: false, weight: 0, direction: 1, turn: 0, stride: 0 };
     stance.weight = 0;
     stance.captured = false;
     stance.step = null;
   }
 
-  function update({ walking, rootX, destinationX, delta = 0 }) {
+  const safeHorizontalReach = legWorldLength() * 0.55;
+  function feetOutOfReach() {
+    if (!initializedFeet) return false;
+    return SIDE_NAMES.some(side => {
+      const leg = legs[side];
+      if (!leg.hip || !leg.knee || !leg.ankle) return false;
+      leg.hip.getWorldPosition(hipPosition);
+      return Math.hypot(leg.target.x - hipPosition.x, leg.target.z - hipPosition.z) > safeHorizontalReach;
+    });
+  }
+
+  function update({ walking, rootX, destinationX, delta = 0, continuous = false }) {
     const safeDelta = THREE.MathUtils.clamp(Number(delta) || 0, 0, 0.1);
     const hasRoot = Number.isFinite(rootX);
-    if (plan && hasRoot && lastRootX !== null && Math.abs(rootX - lastRootX) > STANCE_REBASE) {
+    if (plan && hasRoot && ((lastRootX !== null && Math.abs(rootX - lastRootX) > STANCE_REBASE)
+      || (recovery?.continuous && Math.abs(rootX - recovery.rootX) > STANCE_REBASE)
+      || feetOutOfReach())) {
       reset();
       model.position.y = 0;
       model.updateMatrixWorld(true);
@@ -229,22 +250,27 @@ export function createWalking({ model, bones, restPose }) {
     if (hasRoot) lastRootX = rootX;
     if (walking && Number.isFinite(rootX) && Number.isFinite(destinationX)) {
       const nextDirection = Math.sign(destinationX - rootX) || plan?.direction || 1;
-      const changedDestination = plan && Math.abs(destinationX - plan.destinationX) > 0.02;
+      const changedDestination = plan && !continuous && Math.abs(destinationX - plan.destinationX) > 0.02;
       const reversed = plan && nextDirection !== plan.direction && Math.abs(destinationX - rootX) > 0.02;
-      if (!plan) begin(rootX, destinationX);
-      else if ((changedDestination || reversed) && initializedFeet && !recovery) startRecovery(destinationX);
-      else if (recovery) recovery.destinationX = destinationX;
-      else if (changedDestination || reversed) begin(rootX, destinationX);
+      if (!plan) begin(rootX, destinationX, false, continuous);
+      else if (recovery) {
+        recovery.destinationX = destinationX;
+      } else if ((reversed || changedDestination) && initializedFeet) {
+        startRecovery(rootX, destinationX, continuous);
+      } else if (changedDestination || reversed || continuous !== plan.continuous || (continuous && stopping)) {
+        begin(rootX, destinationX, continuous && initializedFeet && weight > EPSILON, continuous);
+      }
     }
 
     if (recovery) {
-      recovery.progress = Math.min(1, recovery.progress + safeDelta / 0.35);
+      recovery.progress = Math.min(1, recovery.progress + safeDelta / (recovery.continuous ? 0.14 : 0.35));
       turnWeight = Math.max(0, turnWeight - safeDelta / 0.27);
       weight = Math.max(weight, 1);
       if (recovery.progress >= 1 - EPSILON) {
-        const destination = recovery.destinationX;
+        const follow = recovery.continuous;
+        const destination = follow && !walking ? rootX : recovery.destinationX;
         recovery = null;
-        begin(rootX, destination, true);
+        begin(rootX, destination, true, follow);
       } else {
         lastPose = {
           active: true,
@@ -275,6 +301,7 @@ export function createWalking({ model, bones, restPose }) {
         stride: 0,
         phase: effectiveU
       };
+      if (!lastPose.active) finishGait();
       return lastPose;
     }
 
@@ -282,12 +309,15 @@ export function createWalking({ model, bones, restPose }) {
       turnWeight = Math.max(0, turnWeight - safeDelta / 0.27);
       if (turnWeight <= EPSILON) weight = Math.max(0, weight - safeDelta / 0.27);
       lastPose = { active: weight > EPSILON, weight, direction: plan?.direction || 1, turn: turnWeight, stride: 0 };
+      if (!lastPose.active && plan) finishGait();
       return lastPose;
     }
 
-    const travel = THREE.MathUtils.clamp(plan.direction * (rootX - plan.fromX), 0, plan.distance);
+    // A held hand can keep moving through the next step without replanning the gait.
+    const displacement = plan.direction * (rootX - plan.fromX);
+    const travel = plan.continuous ? Math.max(0, displacement) : THREE.MathUtils.clamp(displacement, 0, plan.distance);
     const travelU = travel / plan.stepLength;
-    const arrived = travel >= plan.distance - 0.01;
+    const arrived = !plan.continuous && travel >= plan.distance - 0.01;
     const requested = Boolean(walking) && !arrived;
 
     if (requested) {
@@ -307,6 +337,7 @@ export function createWalking({ model, bones, restPose }) {
           : { progress: 2, rootX, order: ['右', '左'], starts: null };
       }
       if (stopping && stopping.progress < 2 - EPSILON) {
+        if (plan.continuous) stopping.rootX = rootX;
         stopping.progress = Math.min(2, stopping.progress + safeDelta / 0.45);
       } else if (turnWeight > EPSILON) {
         turnWeight = Math.max(0, turnWeight - safeDelta / 0.27);
@@ -331,6 +362,7 @@ export function createWalking({ model, bones, restPose }) {
       motion,
       stepLength: plan.stepLength
     };
+    if (!active) finishGait();
     return lastPose;
   }
 
@@ -358,6 +390,26 @@ export function createWalking({ model, bones, restPose }) {
     initializedFeet = true;
   }
 
+  const neutralStanceWidth = Math.abs(legs.左.neutralOffsetX - legs.右.neutralOffsetX);
+
+  function clearanceToPlantedFoot(side, plantedX, plantedZ) {
+    const start = stopping.starts[side];
+    const dx = stopping.rootX + legs[side].neutralOffsetX - start.x;
+    const dz = legs[side].neutralZ - start.z;
+    const travelSquared = dx * dx + dz * dz;
+    const progress = travelSquared > EPSILON
+      ? clamp01(((plantedX - start.x) * dx + (plantedZ - start.z) * dz) / travelSquared)
+      : 0;
+    return Math.hypot(start.x + dx * progress - plantedX, start.z + dz * progress - plantedZ);
+  }
+
+  function stopOrderClearance(first, second) {
+    return Math.min(
+      clearanceToPlantedFoot(first, stopping.starts[second].x, stopping.starts[second].z),
+      clearanceToPlantedFoot(second, stopping.rootX + legs[first].neutralOffsetX, legs[first].neutralZ)
+    );
+  }
+
   function updateFootTargets() {
     model.getWorldQuaternion(modelQuaternion);
     if (recovery) {
@@ -379,19 +431,28 @@ export function createWalking({ model, bones, restPose }) {
       if (!stopping.starts) {
         stopping.starts = Object.fromEntries(SIDE_NAMES.map(side => [side, legs[side].target.clone()]));
         stopping.quaternions = Object.fromEntries(SIDE_NAMES.map(side => [side, legs[side].currentTargetQuaternion.clone()]));
+        const [first, second] = stopping.order;
+        const minClearance = neutralStanceWidth * 0.5;
+        if (stopping.progress < 2 && stopOrderClearance(first, second) < minClearance) {
+          if (stopOrderClearance(second, first) >= minClearance) stopping.order = [second, first];
+          else stopping.separateDepth = stopping.starts.左.z >= stopping.starts.右.z ? 1 : -1;
+        }
       }
       for (const side of SIDE_NAMES) {
         const leg = legs[side];
         const stage = stopping.order.indexOf(side);
-        const progress = clamp01(stopping.progress - stage);
+        const progress = stopping.separateDepth ? stopping.progress / 2 : clamp01(stopping.progress - stage);
         const moving = progress > EPSILON && progress < 1 - EPSILON;
         const neutralX = stopping.rootX + leg.neutralOffsetX;
+        const arc = Math.sin(progress * Math.PI) ** 2;
         leg.target.copy(stopping.starts[side]);
         leg.target.x = THREE.MathUtils.lerp(leg.target.x, neutralX, smoothstep(progress));
         const releaseWeight = stopping.progress >= 2 - EPSILON && turnWeight <= EPSILON ? weight : 1;
         const baselineY = THREE.MathUtils.lerp(leg.neutralY, leg.groundY, releaseWeight);
-        leg.target.y = baselineY + Math.sin(progress * Math.PI) ** 2 * 0.64 * model.scale.y * plan.motionScale;
+        leg.target.y = baselineY + arc * 0.64 * model.scale.y * plan.motionScale;
         leg.target.z = THREE.MathUtils.lerp(leg.target.z, leg.neutralZ, smoothstep(progress));
+        // When neither foot has a clear step, each passes on a different side in depth.
+        if (stopping.separateDepth) leg.target.z += (side === '左' ? 1 : -1) * stopping.separateDepth * neutralStanceWidth * 0.5 * arc;
         if (progress >= 1 - EPSILON) leg.lockedQuaternion.copy(leg.neutralQuaternion);
         else if (moving) leg.swingStartQuaternion.copy(stopping.quaternions[side]);
         leg.wasPlanted = !moving;
@@ -415,7 +476,7 @@ export function createWalking({ model, bones, restPose }) {
           + plan.direction * sample.landingDisplacement * plan.stepLength;
         targetX = THREE.MathUtils.lerp(leg.initialX, landingX, firstSwing);
       }
-      leg.landingHome = sample.landingDisplacement >= plan.stepCount - EPSILON;
+      leg.landingHome = !plan.continuous && sample.landingDisplacement >= plan.stepCount - EPSILON;
       let targetZ = leg.z;
       if (!sample.planted && (leg.needsRebaseZ || !plan.needsHome)) {
         if (leg.wasPlanted) leg.swingStartZ = leg.z;
@@ -693,9 +754,11 @@ export function createWalking({ model, bones, restPose }) {
     const yaw = stanceEuler.setFromQuaternion(modelQuaternion, 'YXZ').y;
     const drift = Math.hypot(model.position.x - stance.rootX, model.position.z - stance.rootZ);
     const turned = Math.abs(Math.atan2(Math.sin(yaw - stance.yaw), Math.cos(yaw - stance.yaw)));
-    if (drift > STANCE_REBASE || turned > STANCE_REBASE_TURN) {
-      // A scene/anchor jump is not a physical step: keeping the old targets would pull
-      // both legs toward the previous screen position for a frame.
+    const left = stance.targets.左;
+    const right = stance.targets.右;
+    const feetOverlap = Math.hypot(left.x - right.x, left.z - right.z) < neutralStanceWidth * 0.5;
+    if (feetOverlap || drift > STANCE_REBASE || turned > STANCE_REBASE_TURN) {
+      // Replant immediately when the previous targets can no longer support the pose.
       captureStance();
       stance.step = null;
     } else if (!stance.step && (drift > STANCE_SLACK || turned > STANCE_TURN)) {

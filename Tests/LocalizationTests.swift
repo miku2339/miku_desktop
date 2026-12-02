@@ -23,6 +23,10 @@ struct LocalizationTests {
         expect(L10n.text("settingsTitle", language: .korean) == "미쿠 설정", "韓語設定標題")
         expect(L10n.text("memoryEraseWord", language: .korean) == "초기화", "韓語清除記憶確認詞")
         expect(L10n.text("missing-localization-key", language: .korean) == "missing-localization-key", "保留未知鍵回退行為")
+        expect(L10n.text("desktopEnergyAutomatic", language: .traditionalChinese) == "自動（使用電池時降低耗電）", "自動耗電模式說明電池行為")
+        expect(L10n.text("desktopEnergyStandard", language: .english) == "Standard", "英文標準耗電模式")
+        expect(L10n.text("desktopEnergyLowPower", language: .japanese) == "省電力", "日文低耗電模式")
+        expect(L10n.text("desktopEnergyMode", language: .korean) == "전력 모드", "韓文耗電模式標題")
 
         let source = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
         let keyPattern = try NSRegularExpression(pattern: #"(?m)^\s*"([^"]+)":\s*\["#)

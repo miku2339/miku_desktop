@@ -36,6 +36,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     // Cantonese interface, so this list is separate from the interface languages).
     private let replyLanguageKeys = ["automatic", "replyMandarin", "replyCantonese", "japanese", "english", "korean"]
     private let replyLanguageValues = ["auto", "zh-Hant", "yue", "ja", "en", "ko"]
+    private let energyModeKeys = ["desktopEnergyAutomatic", "desktopEnergyStandard", "desktopEnergyLowPower"]
+    private let energyModeValues = ["automatic", "standard", "lowPower"]
 
     private let titleLabel = NSTextField.mikuLabel("", size: 20, weight: .bold, color: MikuTheme.deepTeal)
     private let subtitleLabel = NSTextField.mikuLabel("", size: 12.5, color: MikuTheme.secondaryText)
@@ -93,6 +95,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private let interactionHint = NSTextField.mikuLabel("", size: 11.5, color: MikuTheme.secondaryText)
     private let launchSwitch = NSSwitch()
     private let appUpdatesSwitch = NSSwitch()
+    private let energyModePopup = NSPopUpButton()
     private let loginStatusLabel = NSTextField.mikuLabel("", size: 11.5, color: MikuTheme.pink)
     private let openLoginSettingsButton = MikuPillButton(frame: .zero)
 
@@ -167,6 +170,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         updatePopupTitles(rotationPopup, keys: SceneRotation.choices.map { $0.key })
         updatePopupTitles(replyLanguagePopup, keys: replyLanguageKeys)
         updatePopupTitles(interfaceLanguagePopup, keys: languageKeys)
+        updatePopupTitles(energyModePopup, keys: energyModeKeys)
+        energyModePopup.toolTip = L10n.text("desktopEnergyHint")
         updatePopupTitles(speechLanguagePopup, keys: [
             "speechLanguageAuto", "speechLanguageCantonese", "speechLanguageMandarin",
             "speechLanguageJapanese", "speechLanguageEnglish", "speechLanguageKorean"
@@ -431,6 +436,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         configurePopup(rotationPopup, titles: SceneRotation.choices.map { L10n.text($0.key) }, values: SceneRotation.choices.map { String($0.seconds) }, action: #selector(rotationChanged))
         configurePopup(replyLanguagePopup, titles: replyLanguageKeys.map(L10n.text), values: replyLanguageValues, action: #selector(replyLanguageChanged))
         configurePopup(interfaceLanguagePopup, titles: languageKeys.map(L10n.text), values: languageValues, action: #selector(interfaceLanguageChanged))
+        configurePopup(energyModePopup, titles: energyModeKeys.map(L10n.text), values: energyModeValues, action: #selector(energyModeChanged))
         automaticSceneSwitch.target = self
         automaticSceneSwitch.action = #selector(automaticSceneChanged)
         configurePopup(weatherPopup, titles: WeatherService.modes.map { L10n.text("weather\($0)") }, values: WeatherService.modes, action: #selector(weatherModeChanged))
@@ -783,6 +789,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
         let generalCard = card("sectionGeneral", symbol: "slider.horizontal.3", rows: [
             row("interaction", interactionStack),
+            row("desktopEnergyMode", energyModePopup),
             row("launchAtLogin", loginStack),
             row("appUpdateAutomatic", appUpdatesSwitch)
         ])
@@ -929,6 +936,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         refreshSpeech()
         refreshLoginState()
         appUpdatesSwitch.state = (UserDefaults.standard.object(forKey: AppUpdateSchedule.enabledKey) as? Bool ?? true) ? .on : .off
+        let energyMode = UserDefaults.standard.string(forKey: "desktopEnergyMode") ?? "automatic"
+        select(energyModeValues.contains(energyMode) ? energyMode : "automatic", in: energyModePopup)
     }
 
     private func select(_ value: String, in popup: NSPopUpButton) {
@@ -1236,6 +1245,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc private func appUpdatesChanged() {
         UserDefaults.standard.set(appUpdatesSwitch.state == .on, forKey: AppUpdateSchedule.enabledKey)
         saveAndNotify()
+    }
+
+    @objc private func energyModeChanged() {
+        guard let mode = energyModePopup.selectedItem?.representedObject as? String,
+              energyModeValues.contains(mode) else { return }
+        UserDefaults.standard.set(mode, forKey: "desktopEnergyMode")
+        saveAndNotify()
+        NotificationCenter.default.post(name: Notification.Name("mikuDesktopEnergyModeChanged"), object: nil)
     }
 
     @objc private func launchAtLoginChanged() {

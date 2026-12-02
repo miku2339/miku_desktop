@@ -7,11 +7,13 @@ import { Parser } from '../Wallpaper/companion/vendor/libs/mmdparser.module.js';
 import { createGestures } from '../Wallpaper/companion/gestures.js';
 
 const modelPath = new URL('../Wallpaper/assets/companion-model/tda/miku.pmx', import.meta.url);
+const v4xModelPath = process.env.MIKU_V4X_TEST_MODEL_PATH;
 
-function loadRig() {
-  const bytes = fs.readFileSync(modelPath);
+function loadRig(path = modelPath) {
+  const bytes = fs.readFileSync(path);
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  const parsed = new Parser().parsePmx(buffer, true);
+  const parser = new Parser();
+  const parsed = String(path).endsWith('.pmd') ? parser.parsePmd(buffer, true) : parser.parsePmx(buffer, true);
   const model = new THREE.Object3D();
   const allBones = parsed.bones.map(data => {
     const bone = new THREE.Bone();
@@ -264,6 +266,52 @@ test('both hands can cover the mouth while laughing without hiding the eyes', ()
     }
   }
 });
+
+if (v4xModelPath) {
+  test('Tda V4X fingertip bones stay below the eyes while laughing', () => {
+    const rig = loadRig(v4xModelPath);
+    const head = rig.bones.get('頭');
+    const inHead = bone => head.worldToLocal(bone.getWorldPosition(new THREE.Vector3()));
+    for (const side of ['左', '右']) {
+      for (const elapsed of [0, 0.14]) {
+        poseGesture(rig, 'laugh', 0.5, { side }, elapsed);
+        const eye = inHead(rig.bones.get(`${side}目`));
+        for (const finger of ['人指', '中指', '薬指', '小指']) {
+          const tip = inHead(rig.bones.get(`${side}${finger}先`));
+          assert.ok(tip.y < eye.y, `${side}${finger}: fingertip rises to eye level`);
+        }
+      }
+    }
+  });
+}
+
+const sneezeModels = [
+  ['Tda classic', modelPath],
+  ['Animasa', new URL('../Wallpaper/assets/companion-model/miku_v2.pmd', import.meta.url)]
+];
+if (v4xModelPath) sneezeModels.push(['Tda V4X', v4xModelPath]);
+
+for (const [name, path] of sneezeModels) {
+  test(`${name} keeps the hand over the mouth as the head bends into a sneeze`, () => {
+    const rig = loadRig(path);
+    const head = rig.bones.get('頭');
+    const inHead = bone => head.worldToLocal(bone.getWorldPosition(new THREE.Vector3()));
+    for (const side of ['左', '右']) {
+      poseGesture(rig, 'sneeze', 0.52, { side });
+      const eye = inHead(rig.bones.get(`${side}目`));
+      const fingertips = ['人指', '中指', '薬指', '小指'].map(finger => (
+        inHead(rig.bones.get(`${side}${finger}先`) ?? rig.bones.get(`${side}${finger}３`))
+      ));
+      const hand = palmFacing(rig, side);
+      const palm = head.worldToLocal(hand.centre);
+      const facing = hand.palm.transformDirection(head.matrixWorld.clone().invert());
+      assert.ok(Math.abs(palm.x) < 0.5 && palm.y > -0.75 && palm.y < -0.16, `${side}: palm misses the mouth (${palm.toArray()})`);
+      assert.ok(palm.z > 1.3 && palm.z < 2.1, `${side}: palm depth misses the mouth (${palm.z})`);
+      assert.ok(facing.z < -0.65, `${side}: palm turns away from the mouth (${facing.z})`);
+      assert.ok(fingertips.every(tip => tip.y < eye.y), `${side}: fingers rise to eye level`);
+    }
+  });
+}
 
 test('the idol "V" shows the palm and catching the rain holds the palm up', () => {
   const rig = loadRig();

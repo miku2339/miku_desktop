@@ -19,7 +19,10 @@ function sourceSection(startMarker, endMarker) {
   return companionSource.slice(start, end);
 }
 
-const hitHelpersSource = sourceSection('function bodyBounds(', '\n\nconst euler');
+const hitHelpersSource = [
+  sourceSection('function touchedSide(', '\n\n/** Name of the bone'),
+  sourceSection('function bodyBounds(', '\n\nconst euler')
+].join('\n');
 const hatPlacementsSource = sourceSection('const HAT_PLACEMENT =', '\n\nfunction applyHoldPose(');
 const sleepingSource = sourceSection('function updateSleepingModel(', '\n\n// How far her side');
 
@@ -104,6 +107,7 @@ function createHarness() {
     screenAnchorToWorld: value => value,
     setMorph() {},
     sleepPoser: createSleepPoser(() => 0.5),
+    secondaryMotion: { reset() {}, apply() {} },
     sleepState,
     stirEnvelope,
     sleepTouch: { stirSide: 1, stirStart: -Infinity },

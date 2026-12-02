@@ -90,6 +90,49 @@ export function createVariety(random = Math.random) {
 
 // ---- Idle routine ------------------------------------------------------------
 
+/** Only time spent performing the visible action counts. Between actions fatigue fades over two minutes. */
+export function createActivityFatigue() {
+  let initialLevel = 0;
+  let startedAt = 0;
+  let activeUntil = 0;
+  let rate = 0;
+
+  function levelAt(time) {
+    const activeSeconds = Math.max(0, Math.min(time, activeUntil) - startedAt);
+    const level = Math.min(1, Math.max(0, initialLevel + rate * activeSeconds));
+    return Math.max(0, level - Math.max(0, time - activeUntil) / 120);
+  }
+
+  function observe(name, time, remaining = 0) {
+    let nextRate = 0;
+    if (name === 'dance') nextRate = 1 / 8;
+    if (name === 'rest' || name === 'rest-standing') nextRate = -1 / 9;
+    if (rate === nextRate && (rate === 0 || time < activeUntil)) return;
+
+    initialLevel = levelAt(time);
+    startedAt = time;
+    activeUntil = nextRate === 0 ? time : time + Math.max(0, remaining);
+    rate = nextRate;
+  }
+
+  return { observe, levelAt };
+}
+
+export function idleContextWeights(hour, weather, fatigue = 0) {
+  const late = hour >= 22 || hour < 5;
+  const evening = hour >= 20 || hour < 7;
+  return {
+    doze: late ? 1.6 : evening ? 0.4 : 0.03,
+    yawn: late ? 1.5 : evening ? 1 : hour >= 13 && hour < 15 ? 0.9 : 0.4,
+    cheer: hour >= 6 && hour < 11 ? 1.3 : 0.5,
+    dance: (late ? 0.5 : 1.1) * (1 - 0.75 * fatigue),
+    'rest-standing': 1 + 13 * fatigue,
+    sneeze: weather === 'snow' || weather === 'rain' ? 0.9 : 0.25,
+    shiver: weather === 'snow' ? 1.6 : 0,
+    skyLook: weather === 'rain' || weather === 'snow' ? 1.3 : 0
+  };
+}
+
 const IDLE_ACTIONS = [
   { id: 'walk', weight: 2.6 },
   { id: 'lookAround', weight: 1.6 },
@@ -102,6 +145,7 @@ const IDLE_ACTIONS = [
   { id: 'think', weight: 1 },
   { id: 'tidyHair', weight: 0.8 },
   { id: 'cheer', weight: 0.6 },
+  { id: 'excited', weight: 0.5 },
   { id: 'bored', weight: 0.7 },
   { id: 'yawn', weight: 0.5 },
   { id: 'sneeze', weight: 0.3 },
@@ -116,6 +160,7 @@ const GESTURE_DURATIONS = {
   think: [5, 6.5],
   tidyHair: [4, 5],
   cheer: [3.2, 3.8],
+  excited: [3.1, 3.7],
   bored: [5.5, 7],
   yawn: [3.6, 4.4],
   sneeze: [3.2, 3.8],
@@ -132,7 +177,7 @@ export function createRoutine({ seed = Date.now(), minAnchor = 0.2, maxAnchor = 
   const random = mulberry32(seed);
   const variety = createVariety(random);
   const segments = [];
-  let cursor = 0;
+  let nextStart = variety.range(5, 15);
   let anchor = startAnchor;
 
   function nextDestination() {
@@ -144,8 +189,6 @@ export function createRoutine({ seed = Date.now(), minAnchor = 0.2, maxAnchor = 
   }
 
   function generate() {
-    cursor += variety.range(5, 15); // idle gap
-    // Time of day and weather can make some actions likelier (dozing at night, shivering in snow).
     const name = variety.pick('idle', IDLE_ACTIONS, contextWeights?.() ?? {});
     const variant = {
       speed: variety.range(0.85, 1.18),
@@ -192,6 +235,7 @@ export function createRoutine({ seed = Date.now(), minAnchor = 0.2, maxAnchor = 
         break;
       case 'tidyHair':
       case 'cheer':
+      case 'excited':
       case 'bored':
       case 'yawn':
       case 'sneeze':
@@ -203,14 +247,15 @@ export function createRoutine({ seed = Date.now(), minAnchor = 0.2, maxAnchor = 
       default:
         duration = 5;
     }
-    segments.push({ name, start: cursor, end: cursor + duration, duration, fromAnchor, toAnchor, variant });
-    cursor += duration;
+    const end = nextStart + duration;
+    segments.push({ name, start: nextStart, end, duration, fromAnchor, toAnchor, variant });
+    nextStart = end + variety.range(5, 15);
     anchor = toAnchor;
   }
 
   function ensure(time) {
     let guard = 0;
-    while (cursor <= time && guard < 5000) {
+    while (nextStart <= time && guard < 5000) {
       generate();
       guard += 1;
     }

@@ -4,16 +4,18 @@ set -euo pipefail
 project_root="${0:A:h:h}"
 app_dir=""
 archive=""
+v4x_archive=""
 skip_tda=false
 launch_app=true
 
 usage() {
   cat <<'EOF'
-Usage: scripts/install-app.sh [--tda-archive original.zip] [--skip-tda] [--app-dir directory] [--no-open]
+Usage: scripts/install-app.sh [--tda-archive original.zip] [--v4x-archive original.zip] [--skip-tda] [--app-dir directory] [--no-open]
 
 Installs Miku Desktop and configures the author's original Tda v1.1 model locally.
 An existing verified import or original ZIP in Downloads is reused before downloading.
---skip-tda skips model setup and preserves any model already configured on this Mac.
+--v4x-archive bundles the verified author-original V4X model and produces the GitHub Release ZIP.
+--skip-tda skips the local Tda v1.1 import and preserves any model already configured on this Mac.
 EOF
 }
 
@@ -23,6 +25,12 @@ while (( $# > 0 )); do
       (( $# >= 2 )) || { usage >&2; exit 2; }
       [[ -n "$2" && "$2" != --* ]] || { usage >&2; exit 2; }
       archive="$2"
+      shift 2
+      ;;
+    --v4x-archive)
+      (( $# >= 2 )) || { usage >&2; exit 2; }
+      [[ -n "$2" && "$2" != --* && -z "$v4x_archive" ]] || { usage >&2; exit 2; }
+      v4x_archive="$2"
       shift 2
       ;;
     --app-dir)
@@ -40,6 +48,10 @@ done
 
 if [[ "$skip_tda" == true && -n "$archive" ]]; then
   echo "Use either --skip-tda or --tda-archive." >&2
+  exit 2
+fi
+if [[ -n "$v4x_archive" && ! -f "$v4x_archive" ]]; then
+  echo "The --v4x-archive path must point to the author-original V4X ZIP." >&2
   exit 2
 fi
 command -v python3 >/dev/null || { echo "Python 3 is required." >&2; exit 1; }
@@ -64,9 +76,15 @@ if [[ "$skip_tda" == false ]]; then
   fi
 fi
 "$project_root/scripts/fetch-model.sh"
-"$project_root/scripts/build-app.sh" --public
+build_args=(--public)
+if [[ -n "$v4x_archive" ]]; then
+  build_args+=(--v4x-archive "$v4x_archive")
+fi
+"$project_root/scripts/build-app.sh" "${build_args[@]}"
 
-source_app="$HOME/Library/Application Support/com.qimake.MikuDesktopBuild/Miku Desktop.app"
+rollback_dir="$HOME/Library/Application Support/com.qimake.MikuDesktopBuild"
+artifact_root="${MIKU_BUILD_ARTIFACT_ROOT:-$rollback_dir}"
+source_app="$artifact_root/Miku Desktop.app"
 staging_root="$(mktemp -d "$app_dir/.miku-install.XXXXXX")"
 staged_app="$staging_root/Miku Desktop.app"
 previous_app="$staging_root/previous.app"
@@ -84,7 +102,7 @@ ditto --norsrc "$source_app" "$staged_app"
 codesign --verify --deep --strict "$staged_app"
 
 if [[ -d "$destination" ]]; then
-  rollback_dir="$HOME/Library/Application Support/com.qimake.MikuDesktopBuild"
+  mkdir -p "$rollback_dir"
   rollback_archive="$rollback_dir/rollback-next.zip"
   ditto -c -k --norsrc --keepParent "$destination" "$rollback_archive"
   mv -f "$rollback_archive" "$rollback_dir/rollback-latest.zip"

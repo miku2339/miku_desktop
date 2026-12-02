@@ -91,7 +91,12 @@ private enum AIMCPChatTests {
             "content": ["zh-Hant": "Mentions Online Fixture Song", "en": "Mentions Online Fixture Song", "ja": "Mentions Online Fixture Song"],
             "sourceURL": "https://vocadb.net/S/9876", "featured": false, "sourceStatus": "bundled",
         ]
-        try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "version": "fixture", "entries": [localMention]]).write(to: fixture)
+        let snowPrincess: [String: Any] = [
+            "id": "song.white-snow-princess", "kind": "song", "aliases": ["白い雪のプリンセスは"], "creators": ["のぼる↑"],
+            "content": ["zh-Hant": "〈白い雪のプリンセスは〉— のぼる↑ 作品。", "en": "White Snow Princess — のぼる↑.", "ja": "白い雪のプリンセスは — のぼる↑。"],
+            "sourceURL": "https://www.nicovideo.jp/watch/sm9797269", "featured": false, "sourceStatus": "bundled",
+        ]
+        try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "version": "fixture", "entries": [localMention, snowPrincess]]).write(to: fixture)
         let defaultsName = "AIMCPChatTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: defaultsName)!
         defer { defaults.removePersistentDomain(forName: defaultsName) }
@@ -195,6 +200,42 @@ private enum AIMCPChatTests {
             listening: ListeningContext(song: "Offline Mention — LocalFixtureArtist")
         )
         try check(AIMCPChatModelProtocol.recordedPrompt().contains("Mentions Online Fixture Song"), "a matching playing title can include offline credits")
+
+        configuration.replyLanguage = "zh-Hant"
+        let songHistory: [ChatMessage] = [
+            .init(role: .assistant, text: "喔？你在看《白い雪のプリンセスは》喔～"),
+            .init(role: .user, text: "對啊，這首歌也是我比較喜歡的歌之一呢"),
+            .init(role: .assistant, text: "真的嗎？你喜歡哪一段呢？"),
+        ]
+        let creditsQuestion = "這首歌是哪個p主的（考考你"
+        AIMCPChatModelProtocol.reset()
+        _ = try await ai.reply(to: creditsQuestion, history: songHistory)
+        let followUpPrompt = AIMCPChatModelProtocol.recordedPrompt()
+        try check(followUpPrompt.contains("のぼる↑"), "a referential creator question uses the song Miku named earlier")
+        try check(!followUpPrompt.contains("本機核實資料裡沒有這首歌"), "a verified follow-up does not receive the unknown-song instruction")
+
+        AIMCPChatModelProtocol.reset()
+        _ = try await ai.reply(to: "這首《Offline Mention》是哪個P主的？", history: songHistory)
+        let explicitTitlePrompt = AIMCPChatModelProtocol.recordedPrompt()
+        try check(explicitTitlePrompt.contains("Mentions Online Fixture Song") && !explicitTitlePrompt.contains("のぼる↑"), "the user's explicit title takes priority over an earlier assistant title")
+
+        AIMCPChatModelProtocol.reset()
+        _ = try await ai.reply(to: creditsQuestion, history: songHistory + [.init(role: .assistant, text: "換一首，正在聊的是《Unlisted New Song》。")])
+        let unknownTitlePrompt = AIMCPChatModelProtocol.recordedPrompt()
+        try check(unknownTitlePrompt.contains("本機核實資料裡沒有這首歌") && !unknownTitlePrompt.contains("のぼる↑"), "an unknown newer title does not borrow credits from an older song")
+
+        AIMCPChatModelProtocol.reset()
+        _ = try await ai.reply(to: creditsQuestion, history: [
+            .init(role: .user, text: "我在聽白い雪のプリンセスは"),
+            .init(role: .assistant, text: "我也推薦《Offline Mention》。"),
+        ])
+        let userTitlePrompt = AIMCPChatModelProtocol.recordedPrompt()
+        try check(userTitlePrompt.contains("のぼる↑") && !userTitlePrompt.contains("Mentions Online Fixture Song"), "the user's exact title takes priority over the assistant's suggestion")
+
+        configuration.replyLanguage = "en"
+        AIMCPChatModelProtocol.reset()
+        _ = try await ai.reply(to: "Who wrote that song?", history: songHistory)
+        try check(AIMCPChatModelProtocol.recordedPrompt().contains("のぼる↑"), "an English song reference is resolved before online lookup")
         print("AIMCP chat: \(checks) checks passed")
     }
 

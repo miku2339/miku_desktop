@@ -2296,10 +2296,18 @@ actor LocalAI {
         }
 
         let userHistory = history.filter { $0.role == .user }.map(\.text)
-        var knowledgeEntries = await songKnowledge.entries(matching: query, previousUserMessages: userHistory)
+        let asksAboutSong = isSongQuestion(current)
+        let askedTitle = isSongQuestion(query) ? songQuestionTitle(current) : nil
+        var knowledgeEntries = await songKnowledge.entries(
+            matching: asksAboutSong ? current : query,
+            previousUserMessages: asksAboutSong ? [] : userHistory
+        )
+        if knowledgeEntries.isEmpty, asksAboutSong, askedTitle == nil, containsAny(current, Self.songReferences) {
+            knowledgeEntries = await recentSongKnowledge(in: history)
+        }
         var onlineSources: [String: [SongKnowledgeReference]] = [:]
         var onlineLookupFailed = false
-        if knowledgeEntries.isEmpty, isSongQuestion(query), let title = VocaDB.askedTitle(in: current) {
+        if knowledgeEntries.isEmpty, isSongQuestion(query), let title = askedTitle {
             do {
                 let result = try await songKnowledge.search(matching: title, language: language.rawValue, match: .title)
                 let wanted = VocaDB.folded(title)
@@ -2366,7 +2374,7 @@ actor LocalAI {
                 "추천할 수 있는 작은 목록이야. 전부 읽지 말고 요청에 맞춰 짧게 골라."
             )
         } else if !onlineLookupFailed, isSongQuestion(query),
-                  let title = VocaDB.askedTitle(in: current),
+                  let title = askedTitle,
                   let song = await vocaDB.song(for: title) {
             facts.append(vocaDBReference(song, language: language))
             addKnowledgeBoundary()
@@ -2432,6 +2440,50 @@ actor LocalAI {
             return normalized
         }
         return previous.lowercased() + "\n" + normalized
+    }
+
+    private func recentSongKnowledge(in history: [ChatMessage]) async -> [SongKnowledgeEntry] {
+        func verifiedTitle(_ title: String) async -> [SongKnowledgeEntry] {
+            let wanted = VocaDB.folded(title)
+            let matches = await songKnowledge.entries(matching: title, includeCreatorMatches: false).filter {
+                $0.kind == .song && $0.aliases.contains { VocaDB.folded($0) == wanted }
+            }
+            return matches.count == 1 ? matches : []
+        }
+
+        var assistantTitle: String?
+        for message in history.suffix(6).reversed() {
+            let title = MusicRequestParser.lastTitle(in: message.text, knownTitles: [])
+            if message.role == .assistant {
+                if assistantTitle != nil { break }
+                assistantTitle = title
+                continue
+            }
+            // Prefer a title supplied by the user in the same exchange. An unknown or
+            // ambiguous title should not pull in the credits for an older song.
+            if let title { return await verifiedTitle(title) }
+            let matches = await songKnowledge.entries(matching: message.text, includeCreatorMatches: false)
+                .filter { $0.kind == .song }
+            if !matches.isEmpty { return matches.count == 1 ? matches : [] }
+            if isSongQuestion(message.text), let title = songQuestionTitle(message.text) { return await verifiedTitle(title) }
+            if assistantTitle != nil { break }
+        }
+        guard let assistantTitle else { return [] }
+        return await verifiedTitle(assistantTitle)
+    }
+
+    private static let songReferences = [
+        "呢首", "這首", "这首", "嗰首", "那首", "this song", "that song",
+        "この曲", "その曲", "이 노래", "그 노래", "이 곡", "그 곡"
+    ]
+
+    private func songQuestionTitle(_ text: String) -> String? {
+        guard let title = VocaDB.askedTitle(in: text) else { return nil }
+        // Some question patterns parse "that song" or 「この曲」 as a literal title.
+        let reference = title.lowercased()
+        guard !Self.songReferences.contains(reference),
+              !Self.songReferences.contains(where: { reference == $0 + "歌" }) else { return nil }
+        return title
     }
 
     private func containsAny(_ text: String, _ terms: [String]) -> Bool {

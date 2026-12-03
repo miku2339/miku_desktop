@@ -55,7 +55,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../style.css?v=90d3d720a8d4">
+<link rel="stylesheet" href="../style.css?v=7b03dd628b27">
 <link rel="stylesheet" href="../site-parent.css?v=448d0d6c7af9">
 </head>
 <body data-time="day">
@@ -66,10 +66,9 @@
     <img class="scene-img" data-for="dusk" src="../assets/room-dusk.jpg" alt="">
     <img class="scene-img" data-for="night" src="../assets/room-night.jpg" alt="">
   </div>
-  <div class="miku-wrap" id="miku-wrap">
+  <button class="miku-wrap" id="miku-wrap" type="button" aria-label="ミクをつつく">
     <img class="hero-miku" src="../assets/miku-v4x.webp" width="1000" height="1500" alt="ウインクしてピースする初音ミク（Tda式初音ミクV4X）">
-  </div>
-  <canvas class="particles" id="hero-particles" aria-hidden="true"></canvas>
+  </button>
 
   <nav class="topbar">
     <a class="brand" href="#"><img src="../assets/icon.png" alt="" width="32" height="32">Miku Desktop</a>
@@ -89,17 +88,13 @@
 
   <div class="hero-copy">
     <p class="clock" id="clock">あなたの地域は今、昼です</p>
-    <h1><span class="line">ミクが暮らす</span><span class="line">あなたのデスクトップ</span></h1>
+    <h1><span class="line">デスクトップで</span><span class="line">ミクと暮らす</span></h1>
     <p class="lede">朝から夕暮れ、そして深夜へ。あなたの時刻に合わせて、ミクの部屋の光が移り変わります。頭をなでたり、手をつないだり、おしゃべりしたり。ミクはあなたとの会話を覚えています。</p>
     <div class="cta-row">
-      <a class="btn primary" href="https://github.com/miku2339/miku_desktop/releases/latest">macOS版をダウンロード</a>
-      <a class="btn ghost repo" id="repo-link" href="https://github.com/miku2339/miku_desktop">
-        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-        GitHubリポジトリ
-      </a>
-      <a class="btn ghost" href="#install">インストール手順を見る</a>
+      <a class="btn primary" href="https://github.com/miku2339/miku_desktop/releases/download/v0.3.2/MikuDesktop-macOS.zip">macOS版をダウンロード <span class="version">0.3.2</span></a>
+      <a class="btn ghost" href="#windows">Windowsプレビュー版</a>
     </div>
-    <p class="req">無料 · Appleシリコン搭載Mac（macOS 13以降）· Windowsプレビュー版</p>
+    <p class="req">無料 · Appleシリコン搭載Mac · macOS 13以降 · <a href="#install">インストール手順</a></p>
   </div>
 
   <div class="dial" role="group" aria-label="シーンの時間帯を切り替える">
@@ -112,7 +107,7 @@
 <main>
 
 <section class="band">
-  <div class="wrap two reveal">
+  <div class="wrap two">
     <h2>ただの壁紙ではありません</h2>
     <div class="prose">
       <p>ミクはデスクトップを気ままに歩き回ります。マウスを近づけるとこちらを見つめ、頬をつついたり頭をなでたりすれば、かわいらしい反応を見せます。手をつなぐとカーソルについて歩き、ドラッグして持ち上げ、手を離すと地面に着地します。</p>
@@ -124,12 +119,11 @@
 </section>
 
 <section class="streets">
-  <canvas class="particles" id="street-particles" aria-hidden="true"></canvas>
-  <div class="wrap reveal">
+  <div class="wrap">
     <h2>7つのシーン、3つの時間帯</h2>
     <p class="sub">渋谷スクランブル交差点、池袋、秋葉原、新宿、学校の廊下、音楽室、ミクの部屋を収録。渋谷では人々が信号待ちをして、青になると四方八方へ渡っていきます。街には雨や雪が降り、車やJRの列車も走ります。消費電力が気になるときは、動く演出を無効にできます。</p>
   </div>
-  <div class="strip reveal" tabindex="0" aria-label="左右にスクロールできるシーン画像">
+  <div class="strip" tabindex="0" aria-label="左右にスクロールできるシーン画像">
     <figure><img src="../assets/shibuya-scramble-dusk.jpg" alt="夕暮れの渋谷スクランブル交差点" loading="lazy"><figcaption>渋谷スクランブル交差点・夕暮れ</figcaption></figure>
     <figure><img src="../assets/gigo-night.jpg" alt="GiGO秋葉原1号館の夜景" loading="lazy"><figcaption>秋葉原・夜</figcaption></figure>
     <figure><img src="../assets/shinjuku-dusk.jpg" alt="夕暮れの新宿" loading="lazy"><figcaption>新宿・夕方</figcaption></figure>
@@ -140,13 +134,13 @@
 </section>
 
 <section class="live" id="live">
-  <div class="wrap reveal">
+  <div class="wrap">
     <h2>動く背景を体験してみよう</h2>
     <p class="sub">Appで使われている背景エンジンが、そのままブラウザ上で動きます。シーンと天気を選び、時間を動かして、日の出から深夜まで光が移り変わる様子をご覧ください。</p>
   </div>
   <div class="wrap live-body">
     <div class="live-frame">
-      <iframe id="live-demo" src="../demo/index.html" title="動く背景のデモ" loading="lazy"></iframe>
+      <iframe id="live-demo" src="../demo/index.html?v=51e8649edac3" title="動く背景のデモ" loading="lazy"></iframe>
     </div>
     <div class="live-controls">
       <fieldset>
@@ -185,12 +179,11 @@
 </section>
 
 <section class="band chat">
-  <div class="wrap two reveal">
+  <div class="wrap two">
     <h2>おしゃべりして、あなたを覚える</h2>
     <div>
       <div class="bubbles" aria-label="会話の例">
         <p class="you">今日は疲れたよ</p>
-        <p class="typing" aria-hidden="true"><span></span><span></span><span></span></p>
         <p class="her">お疲れさま～。元気が出る曲を歌おうか？♪</p>
       </div>
       <ul class="facts">
@@ -207,12 +200,12 @@
 </section>
 
 <section class="band daily">
-  <div class="wrap two reveal">
+  <div class="wrap two">
     <h2>ミクの毎日</h2>
     <ul class="facts">
       <li><b>記念日。</b>自分の誕生日、ミクの日、クリスマス、お正月、夏祭り、そしてあなたと初めて会った日を覚えています。マジカルミライ、未来有你、MIKU EXPO、SNOW MIKUの日程は、3日ごとに公式情報を確認します。</li>
       <li><b>手帳と日記。</b>毎晩寝る前に、その日のことを日記に書きます。「ミクの手帳」で読み返せます。</li>
-      <li><b>楽曲データベース。</b>作者、発表年、原曲リンクを確認済みの初音ミク楽曲を200曲収録。知らない曲は、わからないと正直に答えます。チャットで聴きたい曲を伝えれば、YouTubeやSpotifyで開いてくれます。</li>
+      <li><b>楽曲データベース。</b>作者、発表年、原曲リンクを確認済みの初音ミク楽曲を200曲収録。macOSでは<a href="https://39wiki.mikutool.com/knowledge?lang=ja">MikuWiki AIMCP</a>と連携して楽曲の検索や曲庫の更新ができます。チャットで頼むとYouTube、Spotify、Apple Musicで曲を開けます。</li>
       <li><b>思い出アルバム。</b>そのときのミクとシーンを撮影し、タイトルやひとことを添えて、二人の思い出として残せます。</li>
       <li><b>ミニゲーム。</b>じゃんけん、ボカロ曲クイズ、リズムタップ。チャットで声をかければ始まります。</li>
       <li><b>ときどき、ミクから。</b>「ランダムな小さな出来事」を有効にすると、不定期に鼻歌を歌ったり、質問したり、遊びに誘ったりします。</li>
@@ -221,7 +214,7 @@
 </section>
 
 <section class="band private">
-  <div class="wrap two reveal">
+  <div class="wrap two">
     <h2>初期設定では<br>端末内に保存</h2>
     <div class="prose">
       <p>初期設定では、チャットはパソコン上のAIモデルで処理され、会話、記憶、日記、画像は端末内に保存されます。クラウドAIに切り替えた場合は、チャットの内容、記憶の要約、日記の素材、添付した画像が、あなたの指定したサービスへ送信されます。APIキーはシステムの資格情報ストア（macOSのキーチェーン／Windowsの資格情報マネージャー）にのみ保存されます。</p>
@@ -232,41 +225,43 @@
 </section>
 
 <section class="band install" id="install">
-  <div class="wrap two reveal">
+  <div class="wrap two">
     <h2>インストール</h2>
     <div class="platforms">
-    <h3 class="platform">macOS</h3>
+    <h3 class="platform">macOS <span class="tag">0.3.2</span></h3>
+    <p class="platform-note">バージョン0.3.2では、手をつないで歩くときの足取りや、手を離したとき、ドラッグで持ち上げたときの動きが自然になりました。V4Xの飲む、口元を押さえて笑う、くしゃみをするポーズも調整しています。 <a href="https://github.com/miku2339/miku_desktop/releases/tag/v0.3.2">0.3.2のリリースノート</a></p>
     <ol class="steps">
       <li>
-        <h3>MikuDesktop をダウンロード</h3>
-        <p><a href="https://github.com/miku2339/miku_desktop/releases/latest">GitHub Releases</a>から<code>MikuDesktop-macOS.zip</code>をダウンロードして展開し、Appを「アプリケーション」フォルダへ移動します。Tda式初音ミクV4Xが同梱されているので、モデルを別途ダウンロードする必要はありません。ソースコードからビルドする場合は<a href="https://github.com/miku2339/miku_desktop/blob/main/README.ja.md#インストールとビルド">GitHub のインストール手順</a>をご覧ください。</p>
+        <h4>MikuDesktop をダウンロード</h4>
+        <p><a href="https://github.com/miku2339/miku_desktop/releases/download/v0.3.2/MikuDesktop-macOS.zip">GitHub Releases</a>から<code>MikuDesktop-macOS.zip</code>をダウンロードして展開し、Appを「アプリケーション」フォルダへ移動します。Tda式初音ミクV4Xが同梱されているので、モデルを別途ダウンロードする必要はありません。ソースコードからビルドする場合は<a href="https://github.com/miku2339/miku_desktop/blob/main/README.ja.md#インストールとビルド">GitHub のインストール手順</a>をご覧ください。初回起動時はTda式初音ミクV4Xが選ばれ、アップデート時は選択済みのキャラクターが引き継がれます。</p>
       </li>
       <li>
-        <h3>起動を許可</h3>
+        <h4>起動を許可</h4>
         <p>このAppはAppleの公証を受けていないため、初回起動時にmacOSがブロックする場合があります。「システム設定 → プライバシーとセキュリティ」で「このまま開く」をクリックしてください。</p>
       </li>
       <li>
-        <h3>AIを準備</h3>
+        <h4>AIを準備</h4>
         <p>ローカル：<a href="https://github.com/jundot/omlx">oMLX</a>をインストールして起動し、モデルを読み込みます。初期設定はQwen3.5-0.8Bです。メモリに余裕があれば、より大きなモデルで会話の品質が向上します。クラウド：自分のOpenAI互換エンドポイント（HTTPS必須）、モデルID、APIキーを用意します。</p>
       </li>
       <li>
-        <h3>接続して、会話を始める</h3>
+        <h4>接続して、会話を始める</h4>
         <p>メニューバーの♪から「設定 → ローカルAI」を開き、AIの接続先を選んでエンドポイントとモデルを入力し、「接続テスト」をクリックします。シーンとキャラクターはAIに接続しなくても利用できます。</p>
       </li>
     </ol>
-    <h3 class="platform">Windows <span class="tag">プレビュー版</span></h3>
-    <p class="platform-note">アニメーションとシーンはmacOS版と共通です。プレビュー版にはあにまさ式モデルが含まれます。Windows 11でデスクトップ表示、チャット、アルバム撮影を確認済みです。マイクと通話、Windows 10、マルチディスプレイは検証中です。以下の手順でビルドしてください。実行ファイルは未署名です。</p>
+    <h3 class="platform" id="windows">Windows <span class="tag">プレビュー版</span></h3>
+    <p class="platform-note">Windows版はプレビュー段階で、正式インストーラーは未公開です。あにまさ式モデルを同梱しています。Windows 11の1画面リモートデスクトップ環境で、デスクトップ表示、チャット、アルバム撮影を確認済みです。マイク、通話、Windows 10、マルチディスプレイ、インストーラーは検証待ちです。</p>
+    <p class="platform-note">下記の手順でソースコードからビルドできます。<a href="https://github.com/miku2339/miku_desktop/actions/workflows/windows-build.yml">GitHub Actions</a>に最新のビルド成果物がある場合は、GitHubにログインしてテスト用の<code>miku-desktop-windows-x64</code>をダウンロードできます。保存期間は3日間で、実行ファイルは未署名です。</p>
     <ol class="steps">
       <li>
-        <h3>windowsブランチを取得</h3>
+        <h4>windowsブランチを取得</h4>
         <p>Windows 10／11 x64、WebView2 Runtime、Rust（MSVC）、Visual Studio Build Toolsの「C++によるデスクトップ開発」を用意し、リポジトリの<code>windows</code>ブランチをcloneします。</p>
       </li>
       <li>
-        <h3>ビルドして起動</h3>
+        <h4>ビルドして起動</h4>
         <p><a href="https://github.com/miku2339/miku_desktop/blob/windows/windows/README.md">Windows版の説明（中国語）</a>に従って<code>windows/scripts/fetch-model.ps1</code>で予備のキャラクターを取得し、<code>windows/src-tauri</code>で<code>cargo build --locked</code>を実行します。Tdaモデルは、設定で作者のオリジナルZIPを選んで読み込めます。</p>
       </li>
       <li>
-        <h3>AIを準備して、会話を始める</h3>
+        <h4>AIを準備して、会話を始める</h4>
         <p><a href="https://ollama.com/">Ollama</a>をインストールしてモデルをダウンロードし、設定で選択します。自分のクラウドエンドポイント、モデル、APIキーを設定することもできます。あとはシステムトレイかデスクトップのコントロールバーからチャットを開きます。</p>
       </li>
     </ol>
@@ -284,6 +279,6 @@
   </div>
 </footer>
 
-<script src="../script.js?v=98a42e5ab504"></script>
+<script src="../script.js?v=c7ffda47ce09"></script>
 </body>
 </html>

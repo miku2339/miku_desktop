@@ -61,8 +61,8 @@
 <link rel="icon" href="assets/icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=90d3d720a8d4">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;800&amp;family=Noto+Sans+TC:wght@400..800&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=7b03dd628b27">
 <link rel="stylesheet" href="site-parent.css?v=448d0d6c7af9">
 </head>
 <body data-time="day">
@@ -73,10 +73,9 @@
     <img class="scene-img" data-for="dusk" src="assets/room-dusk.jpg" alt="">
     <img class="scene-img" data-for="night" src="assets/room-night.jpg" alt="">
   </div>
-  <div class="miku-wrap" id="miku-wrap">
+  <button class="miku-wrap" id="miku-wrap" type="button" aria-label="戳一下 Miku">
     <img class="hero-miku" src="assets/miku-v4x.webp" width="1000" height="1500" alt="眨眼比著 V 字手勢的初音未來（Tda式初音ミクV4X）">
-  </div>
-  <canvas class="particles" id="hero-particles" aria-hidden="true"></canvas>
+  </button>
 
   <nav class="topbar">
     <a class="brand" href="#"><img src="assets/icon.png" alt="" width="32" height="32">Miku Desktop</a>
@@ -99,14 +98,10 @@
     <h1><span class="line">Miku 住在</span><span class="line">你的桌面</span></h1>
     <p class="lede">日出、黃昏、深夜，她的房間會隨著你的時鐘變換光線。你可以摸摸頭、牽手、和她聊天；她會記得你說過的事。</p>
     <div class="cta-row">
-      <a class="btn primary" href="https://github.com/miku2339/miku_desktop/releases/latest">下載 macOS 版</a>
-      <a class="btn ghost repo" id="repo-link" href="https://github.com/miku2339/miku_desktop">
-        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-        GitHub 倉庫
-      </a>
-      <a class="btn ghost" href="#install">查看安裝步驟</a>
+      <a class="btn primary" href="https://github.com/miku2339/miku_desktop/releases/download/v0.3.2/MikuDesktop-macOS.zip">下載 macOS 版 <span class="version">0.3.2</span></a>
+      <a class="btn ghost" href="#windows">Windows 預覽版</a>
     </div>
-    <p class="req">免費 · Apple silicon Mac（macOS 13 或以上）· Windows 預覽版</p>
+    <p class="req">免費 · Apple 晶片 Mac · macOS 13 以上 · <a href="#install">安裝步驟</a></p>
   </div>
 
   <div class="dial" role="group" aria-label="切換場景時間">
@@ -119,7 +114,7 @@
 <main>
 
 <section class="band">
-  <div class="wrap two reveal">
+  <div class="wrap two">
     <h2>不只是一張桌布</h2>
     <div class="prose">
       <p>她會在桌面上走來走去。滑鼠靠近時，她會看過來；戳戳臉、摸摸頭，她都會有反應。牽起她的手，她會跟著游標走；拖曳她時可以把她提起，放手後她會回到地面。</p>
@@ -131,12 +126,11 @@
 </section>
 
 <section class="streets">
-  <canvas class="particles" id="street-particles" aria-hidden="true"></canvas>
-  <div class="wrap reveal">
+  <div class="wrap">
     <h2>七個場景，三種時間</h2>
     <p class="sub">澀谷十字路口、池袋、秋葉原、新宿、校園走廊、音樂教室，以及 Miku 的房間。在澀谷，路人會在路口等紅燈，綠燈一亮就從四面八方穿越；街景會下雨、下雪，也有車輛與 JR 列車經過。若想節省電力，可以關閉動態效果。</p>
   </div>
-  <div class="strip reveal" tabindex="0" aria-label="場景圖片，可左右捲動">
+  <div class="strip" tabindex="0" aria-label="場景圖片，可左右捲動">
     <figure><img src="assets/shibuya-scramble-dusk.jpg" alt="黃昏的澀谷十字路口" loading="lazy"><figcaption>澀谷十字路口・黃昏</figcaption></figure>
     <figure><img src="assets/gigo-night.jpg" alt="秋葉原 GiGO 一號館夜景" loading="lazy"><figcaption>秋葉原・夜晚</figcaption></figure>
     <figure><img src="assets/shinjuku-dusk.jpg" alt="新宿黃昏" loading="lazy"><figcaption>新宿・黃昏</figcaption></figure>
@@ -147,13 +141,13 @@
 </section>
 
 <section class="live" id="live">
-  <div class="wrap reveal">
+  <div class="wrap">
     <h2>親手試試動態背景</h2>
     <p class="sub">下面就是 App 內的背景引擎，直接在瀏覽器中執行。選擇場景和天氣，再拖曳時間軸，看看光線如何從日出變到深夜。</p>
   </div>
   <div class="wrap live-body">
     <div class="live-frame">
-      <iframe id="live-demo" src="demo/index.html" title="動態背景示範" loading="lazy"></iframe>
+      <iframe id="live-demo" src="demo/index.html?v=51e8649edac3" title="動態背景示範" loading="lazy"></iframe>
     </div>
     <div class="live-controls">
       <fieldset>
@@ -192,12 +186,11 @@
 </section>
 
 <section class="band chat">
-  <div class="wrap two reveal">
+  <div class="wrap two">
     <h2>聊天，而且記得你</h2>
     <div>
       <div class="bubbles" aria-label="對話例子">
         <p class="you">今天好累</p>
-        <p class="typing" aria-hidden="true"><span></span><span></span><span></span></p>
         <p class="her">辛苦了～要不要讓我哼一首輕快的歌陪你？♪</p>
       </div>
       <ul class="facts">
@@ -214,12 +207,12 @@
 </section>
 
 <section class="band daily">
-  <div class="wrap two reveal">
+  <div class="wrap two">
     <h2>她的每一天</h2>
     <ul class="facts">
       <li><b>節日與紀念日。</b>她記得自己的生日、Miku Day、聖誕節、新年和夏日祭典，也記得你們第一次見面的日子。魔法未來、未來有你、MIKU EXPO 與 SNOW MIKU 的日期每 3 天從官方來源確認一次。</li>
       <li><b>手帳與日記。</b>每晚睡前，她會把今天的事寫進日記，你可以在「Miku 的手帳」裡翻閱。</li>
-      <li><b>歌曲知識庫。</b>內建 200 首查證過的初音未來歌曲，附作者、年份與原版連結；不知道的歌，她會直說不確定。在聊天裡說想聽哪首，她也能幫你打開 YouTube 或 Spotify。</li>
+      <li><b>歌曲知識庫。</b>內建 200 首查證過的初音未來歌曲，附作者、年份與原版連結。macOS 可連接 <a href="https://39wiki.mikutool.com/knowledge?lang=zh-TW">MikuWiki AIMCP</a> 查歌與更新曲庫。你也能在聊天裡請她打開 YouTube、Spotify 或 Apple Music。</li>
       <li><b>回憶相簿。</b>拍下當下的 Miku 與場景，加上標題和小記，留作你們的共同回憶。</li>
       <li><b>小遊戲。</b>猜拳、Vocaloid 歌曲問答、跟著節拍打拍子，在聊天裡說一聲就能開始。</li>
       <li><b>偶爾主動找你。</b>開啟「隨機小事件」後，她會不定時哼歌、問你問題，或找你一起玩。</li>
@@ -228,7 +221,7 @@
 </section>
 
 <section class="band private">
-  <div class="wrap two reveal">
+  <div class="wrap two">
     <h2>預設留在你的電腦</h2>
     <div class="prose">
       <p>聊天預設由你電腦上的 AI 模型處理，對話、記憶、日記和圖片都存放在本機。如果改用雲端 AI，聊天內容、記憶摘要、日記素材和你附上的圖片會送到你指定的服務；API 金鑰只存於系統的密碼庫（macOS 鑰匙圈／Windows 認證管理員）。</p>
@@ -239,41 +232,43 @@
 </section>
 
 <section class="band install" id="install">
-  <div class="wrap two reveal">
+  <div class="wrap two">
     <h2>安裝</h2>
     <div class="platforms">
-    <h3 class="platform">macOS</h3>
+    <h3 class="platform">macOS <span class="tag">0.3.2</span></h3>
+    <p class="platform-note">0.3.2 改善了牽手走路、放手停下和拖曳的動作，也調整了 V4X 喝飲料、摀嘴笑與打噴嚏的姿勢。 <a href="https://github.com/miku2339/miku_desktop/releases/tag/v0.3.2">查看 0.3.2 版本說明</a></p>
     <ol class="steps">
       <li>
-        <h3>下載 MikuDesktop</h3>
-        <p>從 <a href="https://github.com/miku2339/miku_desktop/releases/latest">GitHub Releases</a> 下載 <code>MikuDesktop-macOS.zip</code>，解壓後把 App 移到「應用程式」。App 內附 Tda式初音ミクV4X，不用另外下載模型。想自己從原始碼建置，見 <a href="https://github.com/miku2339/miku_desktop#安裝與建置">GitHub 安裝指引</a>。</p>
+        <h4>下載 MikuDesktop</h4>
+        <p>從 <a href="https://github.com/miku2339/miku_desktop/releases/download/v0.3.2/MikuDesktop-macOS.zip">GitHub Releases</a> 下載 <code>MikuDesktop-macOS.zip</code>，解壓後把 App 移到「應用程式」。App 內附 Tda式初音ミクV4X，不用另外下載模型。想自己從原始碼建置，見 <a href="https://github.com/miku2339/miku_desktop#安裝與建置">GitHub 安裝指引</a>。首次啟動預設使用 Tda式初音ミクV4X，升級時會保留你原本選擇的角色。</p>
       </li>
       <li>
-        <h3>允許開啟</h3>
+        <h4>允許開啟</h4>
         <p>App 尚未經過 Apple 公證，第一次開啟時 macOS 可能會阻擋。前往「系統設定 → 隱私權與安全性」，按「仍要打開」。</p>
       </li>
       <li>
-        <h3>準備 AI</h3>
+        <h4>準備 AI</h4>
         <p>本機：安裝並啟動 <a href="https://github.com/jundot/omlx">oMLX</a>，載入一個模型。預設是 Qwen3.5-0.8B；如果記憶體足夠，較大的模型會有更好的對話表現。雲端：準備自己的 OpenAI 相容端點（需為 HTTPS）、模型 ID 與 API 金鑰。</p>
       </li>
       <li>
-        <h3>連線，開始聊天</h3>
+        <h4>連線，開始聊天</h4>
         <p>按一下選單列的 ♪，進入「設定 → 本機 AI」，選擇 AI 來源並填好端點與模型，再按「測試連線」。場景和角色不需要 AI 也能使用。</p>
       </li>
     </ol>
-    <h3 class="platform">Windows <span class="tag">預覽版</span></h3>
-    <p class="platform-note">與 macOS 版共用動畫與場景，預覽版內附 Animasa 角色。已在 Windows 11 驗證桌面顯示、聊天與相簿拍照；麥克風與通話、Windows 10 及多螢幕仍在驗收。請依下方步驟自行建置。執行檔尚未簽章。</p>
+    <h3 class="platform" id="windows">Windows <span class="tag">預覽版</span></h3>
+    <p class="platform-note">Windows 版仍在預覽階段，尚未提供正式安裝檔。預覽版內附 Animasa 角色。已在 Windows 11 的單螢幕遠端桌面驗證桌面顯示、聊天與相簿拍照。麥克風、通話、Windows 10、多螢幕及安裝程式仍待驗收。</p>
+    <p class="platform-note">你可以依下列步驟自行建置。若 <a href="https://github.com/miku2339/miku_desktop/actions/workflows/windows-build.yml">GitHub Actions</a> 上有剛完成的建置，也可登入 GitHub 下載 <code>miku-desktop-windows-x64</code> 測試 ZIP。測試檔保留 3 天，執行檔未簽章。</p>
     <ol class="steps">
       <li>
-        <h3>取得 windows 分支</h3>
+        <h4>取得 windows 分支</h4>
         <p>準備 Windows 10／11 x64、WebView2 Runtime、Rust（MSVC）與 Visual Studio Build Tools 的「使用 C++ 的桌面開發」，再 clone 倉庫的 <code>windows</code> 分支。</p>
       </li>
       <li>
-        <h3>建置並執行</h3>
+        <h4>建置並執行</h4>
         <p>依照 <a href="https://github.com/miku2339/miku_desktop/blob/windows/windows/README.md">Windows 說明</a>執行 <code>windows/scripts/fetch-model.ps1</code> 取得備用角色，再到 <code>windows/src-tauri</code> 執行 <code>cargo build --locked</code>。Tda 模型可在設定中選取作者原始 ZIP 匯入。</p>
       </li>
       <li>
-        <h3>準備 AI，開始聊天</h3>
+        <h4>準備 AI，開始聊天</h4>
         <p>安裝 <a href="https://ollama.com/">Ollama</a> 並下載一個模型，在設定裡選擇它；也可以填入自己的雲端端點、模型與金鑰。之後從系統匣或桌面控制列開啟聊天。</p>
       </li>
     </ol>
@@ -291,6 +286,6 @@
   </div>
 </footer>
 
-<script src="script.js?v=98a42e5ab504"></script>
+<script src="script.js?v=c7ffda47ce09"></script>
 </body>
 </html>

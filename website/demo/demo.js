@@ -27,15 +27,43 @@ const WEATHER = {
   snow: { kind: 'snow', intensity: 0.7, wind: 0.2, cloud: 0.85 }
 };
 
-const state = { scene: 'akihabara', weather: 'rain', hour: new Date().getHours() + new Date().getMinutes() / 60, playing: false, paused: false };
+const state = { scene: 'akihabara', weather: 'rain', hour: new Date().getHours() + new Date().getMinutes() / 60, playing: false, paused: window.self !== window.top };
 const layers = { day: document.querySelector('.day'), dusk: document.querySelector('.dusk'), night: document.querySelector('.night') };
 const ambient = createAmbient(document.getElementById('ambient'));
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let needsRender = true;
+let frameRequest = 0;
+let lastFrame = 0;
+let lastReport = 0;
+
+function scheduleFrame() {
+  if (!frameRequest && !state.paused && !document.hidden &&
+      (!reduceMotion.matches || state.playing || needsRender)) {
+    frameRequest = requestAnimationFrame(frame);
+  }
+}
+
+function renderChanged() {
+  needsRender = true;
+  scheduleFrame();
+}
 // Shibuya is the street-level scramble crossing, with its crowds and lights.
 ambient.useShibuyaScramble();
 ambient.resize();
-window.addEventListener('resize', () => ambient.resize());
+window.addEventListener('resize', () => {
+  ambient.resize();
+  renderChanged();
+});
+reduceMotion.addEventListener('change', renderChanged);
+document.addEventListener('visibilitychange', () => {
+  lastFrame = 0;
+  scheduleFrame();
+});
 
-fetch('assets/room-layout.json').then(r => r.json()).then(layout => ambient.setRoomLayout(layout)).catch(() => {});
+fetch('assets/room-layout.json').then(r => r.json()).then(layout => {
+  ambient.setRoomLayout(layout);
+  renderChanged();
+}).catch(() => {});
 
 const smooth = t => t * t * (3 - 2 * t);
 function periodWeights(hour) {
@@ -65,14 +93,12 @@ function setScene(id) {
 }
 
 function report() {
-  parent.postMessage({ type: 'miku-demo', hour: state.hour, playing: state.playing }, '*');
+  parent.postMessage({ type: 'miku-demo', hour: state.hour, playing: state.playing }, location.origin);
 }
 
-let lastFrame = 0;
-let lastReport = 0;
 function frame(now) {
-  requestAnimationFrame(frame);
-  if (state.paused || document.hidden) { lastFrame = now; return; }
+  frameRequest = 0;
+  if (state.paused || document.hidden) return;
   const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 0;
   lastFrame = now;
   // While playing, a whole day passes in about 40 seconds.
@@ -84,24 +110,33 @@ function frame(now) {
   // Stack day, dusk and night so the visible mix matches the weights.
   layers.dusk.style.opacity = w.night >= 0.999 ? 1 : (w.dusk / (1 - w.night)).toFixed(3);
   layers.night.style.opacity = w.night.toFixed(3);
-  ambient.update(now, {
-    hour: state.hour,
-    periodWeights: w,
-    sceneWeights: { [state.scene]: 1 },
-    weather: WEATHER[state.weather],
-    sunrise: SUNRISE,
-    sunset: SUNSET
-  });
+  if (!reduceMotion.matches || needsRender) {
+    needsRender = false;
+    ambient.update(now, {
+      hour: state.hour,
+      periodWeights: w,
+      sceneWeights: { [state.scene]: 1 },
+      // Use an overcast still for a storm when motion reduction is on.
+      weather: WEATHER[reduceMotion.matches && state.weather === 'storm' ? 'cloudy' : state.weather],
+      sunrise: SUNRISE,
+      sunset: SUNSET
+    });
+  }
+  scheduleFrame();
 }
 
 window.addEventListener('message', (event) => {
   const m = event.data;
-  if (!m || m.type !== 'miku-demo-set') return;
+  if (event.origin !== location.origin || event.source !== parent || !m || m.type !== 'miku-demo-set') return;
   if (m.scene) setScene(m.scene);
   if (m.weather && WEATHER[m.weather]) state.weather = m.weather;
   if (typeof m.hour === 'number') state.hour = m.hour;
   if (typeof m.playing === 'boolean') state.playing = m.playing;
-  if (typeof m.paused === 'boolean') state.paused = m.paused;
+  if (typeof m.paused === 'boolean') {
+    state.paused = m.paused;
+    lastFrame = 0;
+  }
+  renderChanged();
 });
 
 // Allow a direct link such as demo/?scene=shinjuku&weather=snow&hour=19
@@ -109,5 +144,5 @@ const q = new URLSearchParams(location.search);
 setScene(q.get('scene') || state.scene);
 if (WEATHER[q.get('weather')]) state.weather = q.get('weather');
 if (q.has('hour')) state.hour = Number(q.get('hour')) || 0;
-requestAnimationFrame(frame);
-parent.postMessage({ type: 'miku-demo-ready' }, '*');
+scheduleFrame();
+parent.postMessage({ type: 'miku-demo-ready' }, location.origin);
